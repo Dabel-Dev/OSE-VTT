@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="theme-color" content="#000000">
+  <title>Old-School Essentials - Mesa Virtual P2P</title>
+  <link rel="icon" type="image/png" href="favicon.png">
+  
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Oswald:wght@500;700&family=Noto+Serif:ital,wght@0,400;0,700;1,400;1,700&display=swap" rel="stylesheet">
+  
+  <style>
+    :root {
+      --bg-color: #ffffff;
+      --text-color: #000000;
+      --border-color: #000000;
+      --font-heading: 'Oswald', sans-serif;
+      --font-body: 'Noto Serif', serif;
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    body {
+      margin: 0;
+      padding: 0;
+      background-color: #e0e0e0;
+      font-family: var(--font-body);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 15px;
+    }
+
+    .hub-container {
+      background: var(--bg-color);
+      width: 100%;
+      max-width: 480px;
+      border: 3px solid var(--border-color);
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.4);
+      padding: 25px 20px;
+      text-align: center;
+    }
+
+    .title-logo {
+      font-family: var(--font-heading);
+      font-size: 2.2rem;
+      font-weight: 700;
+      line-height: 1.1;
+      margin-bottom: 2px;
+      letter-spacing: -0.5px;
+    }
+
+    .subtitle-logo {
+      font-family: var(--font-heading);
+      font-size: 0.95rem;
+      background: var(--border-color);
+      color: var(--bg-color);
+      padding: 4px;
+      margin-bottom: 20px;
+      letter-spacing: 1.5px;
+      text-transform: uppercase;
+    }
+
+    .prompt-text {
+      font-size: 1.05rem;
+      font-style: italic;
+      margin-bottom: 20px;
+      color: #333;
+    }
+
+    .role-grid {
+      display: flex;
+      flex-direction: column;
+      gap: 15px;
+    }
+
+    .role-card {
+      display: flex;
+      align-items: center;
+      justify-content: flex-start;
+      gap: 15px;
+      padding: 16px 18px;
+      border: 2px solid #000;
+      background: #fff;
+      color: #000;
+      text-decoration: none;
+      border-radius: 2px;
+      box-shadow: 0 4px 0 #000;
+      transition: all 0.15s ease;
+      cursor: pointer;
+      text-align: left;
+    }
+
+    .role-card:hover {
+      background: #000;
+      color: #fff;
+      transform: translateY(-2px);
+      box-shadow: 0 6px 0 #333;
+    }
+
+    .role-card:hover .role-icon svg {
+      stroke: #fff;
+      fill: none;
+    }
+
+    .role-card:active {
+      transform: translateY(2px);
+      box-shadow: 0 2px 0 #000;
+    }
+
+    .role-icon {
+      width: 48px;
+      height: 48px;
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .role-icon svg {
+      width: 40px;
+      height: 40px;
+      stroke: #000;
+      fill: none;
+      stroke-width: 2;
+      transition: stroke 0.15s ease;
+    }
+
+    .role-info h2 {
+      font-family: var(--font-heading);
+      font-size: 1.4rem;
+      margin: 0 0 3px 0;
+      letter-spacing: 0.5px;
+      text-transform: uppercase;
+    }
+
+    .role-info p {
+      margin: 0;
+      font-size: 0.8rem;
+      opacity: 0.85;
+      line-height: 1.25;
+    }
+
+    .footer-note {
+      margin-top: 25px;
+      font-size: 0.72rem;
+      color: #666;
+      border-top: 1px solid #ccc;
+      padding-top: 10px;
+      font-style: italic;
+    }
+  </style>
+</head>
+<body>
+
+  <div class="hub-container">
+    <div class="title-logo">OLD-SCHOOL ESSENTIALS</div>
+    <div class="subtitle-logo">MESA VIRTUAL P2P</div>
+
+    <p class="prompt-text">Selecciona tu rol en la sesión:</p>
+
+    <div class="role-grid">
+      
+      <!-- ENLACE AL JUGADOR -->
+      <a href="jugador/index.html" class="role-card">
+        <div class="role-icon">
+          <!-- Icono Dado d20 / Héroe -->
+          <svg viewBox="0 0 24 24">
+            <polygon points="12 2 21 7 21 17 12 22 3 17 3 7" />
+            <polygon points="12 6.5 18.5 15 5.5 15" />
+            <line x1="12" y1="2" x2="12" y2="6.5" />
+            <line x1="21" y1="7" x2="18.5" y2="15" />
+            <line x1="21" y1="17" x2="18.5" y2="15" />
+            <line x1="12" y1="22" x2="18.5" y2="15" />
+            <line x1="12" y1="22" x2="5.5" y2="15" />
+            <line x1="3" y1="17" x2="5.5" y2="15" />
+            <line x1="3" y1="7" x2="5.5" y2="15" />
+          </svg>
+        </div>
+        <div class="role-info">
+          <h2>JUGADOR</h2>
+          <p>Ficha de personaje, grimorio, inventario, dados 3D y conexión a la mesa.</p>
+        </div>
+      </a>
+
+      <!-- ENLACE AL ÁRBITRO -->
+      <a href="arbitro/dm_console.html" class="role-card">
+        <div class="role-icon">
+          <!-- Icono Pantalla del DM / Corona -->
+          <svg viewBox="0 0 24 24">
+            <rect x="2" y="3" width="20" height="14" rx="2" />
+            <line x1="8" y1="21" x2="16" y2="21" />
+            <line x1="12" y1="17" x2="12" y2="21" />
+            <path d="M7 8l3 3 2-2 2 2 3-3" />
+          </svg>
+        </div>
+        <div class="role-info">
+          <h2>ÁRBITRO (DM)</h2>
+          <p>Consola de mando, bestiario, selector de módulos, reloj y control de combate.</p>
+        </div>
+      </a>
+
+    </div>
+
+    <div class="footer-note">
+      Sistema P2P Directo sin servidores externos. Conexión segura mediante PeerJS.
+    </div>
+  </div>
+
+</body>
+</html>

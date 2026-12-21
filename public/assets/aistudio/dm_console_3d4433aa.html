@@ -1,0 +1,829 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Old-School Essentials - Consola del Árbitro</title>
+  
+  <link rel="icon" type="image/png" href="favicon_dm.png">
+  
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Oswald:wght@500;700&family=Noto+Serif:ital,wght@0,400;0,700;1,400;1,700&display=swap" rel="stylesheet">
+  
+  <link rel="stylesheet" href="dm_styles.css">
+</head>
+<body>
+
+  <!-- BANNER DESTACADO PARA TIRADAS DE LOS PJ -->
+  <div id="dm-roll-notification-banner" style="display:none;" onclick="this.style.display='none'">
+    <div class="roll-banner-content">
+      <div class="flex justify-between align-center border-bottom pb-3 mb-4">
+        <span id="banner-char-name" class="bold" style="font-family:var(--font-heading); font-size:1.15rem;">PERSONAJE</span>
+        <span id="banner-roll-type" class="trait-badge" style="background:#000;">TIRADA</span>
+      </div>
+      <div id="banner-breakdown" style="font-size:0.95rem; margin-bottom:4px;"></div>
+      <div id="banner-outcome" class="bold" style="font-family:var(--font-heading); font-size:1.6rem;">RESULTADO</div>
+      <div class="italic text-muted mt-2" style="font-size:0.7rem;">Pulsa para cerrar o presiona Esc</div>
+    </div>
+  </div>
+
+  <!-- BANNER GRANDE DE TURNO (aviso temporal, no modal) -->
+  <div id="dm-turn-banner" class="turn-banner" style="display:none;"></div>
+
+  <!-- PANTALLA DE INICIO (LOGIN P2P) -->
+  <div id="login-screen">
+    <div class="login-box flex-col align-center">
+      <div class="title-logo">OLD-SCHOOL ESSENTIALS</div>
+      <div class="subtitle-logo">CONSOLA DEL ÁRBITRO</div>
+      
+      <p class="italic text-center mt-5 mb-10">Inicia una sala P2P para que los jugadores se conecten.</p>
+      
+      <div class="flex-col gap-8" style="width: 100%;">
+        <div class="field-box">
+          <div class="field-label">SALA</div>
+          <div class="field-input"><input type="text" id="room-id" value="MESA-OSE-01" style="font-weight:bold; text-align:center;"></div>
+        </div>
+        <div class="field-box">
+          <div class="field-label">NOMBRE</div>
+          <div class="field-input"><input type="text" id="dm-name" value="Árbitro" style="font-weight:bold; text-align:center;"></div>
+        </div>
+        <button type="button" class="btn-rest mt-5" style="width:100%; justify-content:center; padding:10px; font-size:1.1rem;" onclick="DMNetwork.startSession()">
+          INICIAR SESIÓN
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- HOJA PRINCIPAL DEL ÁRBITRO -->
+  <div class="sheet" id="main-dm-sheet" style="display: none;">
+    
+    <div class="title-logo">OLD-SCHOOL ESSENTIALS</div>
+    <div class="subtitle-logo" id="dm-header-subtitle">CONSOLA DEL ÁRBITRO — SESIÓN ACTIVA</div>
+
+    <div class="header-fields">
+      <div class="field-box">
+        <div class="field-label">SALA</div>
+        <div class="field-input"><input type="text" id="header-room-display" value="MESA-OSE-01" readonly style="font-weight:bold;"></div>
+      </div>
+      <div class="field-box">
+        <div class="field-label">ESTADO</div>
+        <div class="field-input"><input type="text" id="header-status-display" value="0 Jugadores en línea" readonly style="font-weight:bold;"></div>
+      </div>
+    </div>
+
+    <div id="dm-pause-banner" style="display:none; background:#b71c1c; color:#fff; padding:8px 12px; margin-bottom:10px; border:2px solid #000; border-radius:2px;" class="flex justify-between align-center flex-wrap gap-5">
+      <div>
+        <span class="bold" style="font-family:var(--font-heading); font-size:0.95rem;">AVISO MESA EN PAUSA:</span>
+        <span id="dm-pause-banner-text" style="font-size:0.85rem; font-style:italic;">Un jugador se ha desconectado.</span>
+      </div>
+      <button type="button" class="btn-action clickable" style="background:#fff; color:#000; font-weight:bold; font-size:0.85rem; padding:4px 12px; border:2px solid #000;" onclick="DMNetwork.resumeSessionWithoutPlayer()">
+        REANUDAR MESA
+      </button>
+    </div>
+
+    <div class="flex gap-4 mb-5 flex-wrap">
+      <button type="button" class="btn-action clickable flex-1" style="justify-content:center; background:#000; color:#fff; padding:8px; font-size:0.85rem;" onclick="DMApp.saveCampaign()">GUARDAR CAMPAÑA</button>
+      <button type="button" class="btn-action clickable flex-1" style="justify-content:center; background:#444; color:#fff; padding:8px; font-size:0.85rem;" onclick="document.getElementById('import-campaign-file').click()">CARGAR CAMPAÑA</button>
+      <button type="button" class="btn-action clickable btn-danger" style="justify-content:center; padding:8px; font-size:0.85rem;" onclick="DMApp.resetCampaign()">NUEVA PARTIDA</button>
+      <input type="file" id="import-campaign-file" style="display:none;" accept=".json" onchange="DMApp.loadCampaign(event)">
+    </div>
+
+    <div class="flex gap-5 mb-10">
+      <button type="button" class="btn-rest flex-1" style="justify-content:center; padding:10px; font-size:1.05rem;" onclick="DMApp.promptGlobalBroadcast()">
+        ENVIAR MENSAJE CONJUNTO AL GRUPO
+      </button>
+      <button type="button" class="btn-rest" style="background:#000; padding:10px;" onclick="DMApp.openSettingsModal()" title="Ajustes del Árbitro">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
+          <path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"/>
+        </svg>
+      </button>
+    </div>
+
+    <!-- ========================================== -->
+    <!-- PAGINA 1: EL GRUPO Y RELOJ DE EXPLORACION -->
+    <!-- ========================================== -->
+    <div class="flex justify-between align-center mb-5 border-bottom-heavy pb-5">
+      <h2>1. El Grupo (Personajes Jugadores)</h2>
+      <span class="trait-badge" id="party-count-badge">0 CONECTADOS</span>
+    </div>
+    <div class="italic text-muted mb-5" style="font-size:0.8rem;">Pulsa el chip de un personaje para ver su vida, modificar PG, gestionar inventario, notas privadas, expulsar y ver ficha completa.</div>
+
+    <div id="party-chips-container" class="flex-col gap-2 mb-10">
+      <div class="text-center italic text-muted" style="padding:15px; grid-column:1/-1; border:1px dashed #ccc;">Esperando a que los jugadores pulsen el botón de conectar en su ficha...</div>
+    </div>
+
+    <div id="dm-pending-change-requests" class="border padding-6 mb-10" style="display:none;background:#fff8e1;border:2px solid #b71c1c;max-width:760px;"></div>
+
+    <div class="border padding-6 bg-light mb-10" id="sec-master-time">
+      <div class="flex justify-between align-center mb-5 border-bottom pb-5">
+        <h3 style="margin:0;">Reloj de Exploración Maestro</h3>
+        <span id="master-fatigue-badge" class="trait-badge" style="margin:0;">FATIGA: 0 / 6</span>
+      </div>
+
+      <div class="flex align-center gap-8 mb-5">
+        <div class="flex-col">
+          <span class="italic" style="font-size:0.7rem;">Día</span>
+          <input type="number" id="time-day" value="1" min="1" readonly style="width:45px; font-weight:bold; border:2px solid black; background:#fff; text-align:center; height:28px;">
+        </div>
+        <div class="flex-col">
+          <span class="italic" style="font-size:0.7rem;">Hora</span>
+          <input type="text" id="time-clock" value="08:00" readonly style="width:75px; font-family:var(--font-heading); font-weight:bold; border:2px solid black; background:#fff; text-align:center; height:28px;">
+        </div>
+        <div class="flex-col" style="flex:1;">
+          <span class="italic" style="font-size:0.7rem;">Avanzar Tiempo Grupal</span>
+          <div class="flex gap-4">
+            <button type="button" class="hp-btn flex-1" style="padding:0; font-size:0.75rem; height:28px;" onclick="DMNetwork.masterAdvanceTime(10)">+1 TURNO</button>
+            <button type="button" class="hp-btn flex-1" style="padding:0; font-size:0.75rem; height:28px;" onclick="DMNetwork.masterShortRest()">DESCANSO</button>
+            <button type="button" class="hp-btn flex-1" style="padding:0; font-size:0.75rem; height:28px;" onclick="DMNetwork.masterAdvanceTime(60)">+1 HORA</button>
+          </div>
+        </div>
+      </div>
+
+      <span class="italic" style="font-size:0.7rem;">Ciclo de actividad horaria (5 Turnos activos + 1 Turno descanso):</span>
+      <div class="turn-boxes-grid" id="dm-turn-boxes">
+        <div class="turn-box-item" id="dm-tbox-1">1</div>
+        <div class="turn-box-item" id="dm-tbox-2">2</div>
+        <div class="turn-box-item" id="dm-tbox-3">3</div>
+        <div class="turn-box-item" id="dm-tbox-4">4</div>
+        <div class="turn-box-item" id="dm-tbox-5">5</div>
+        <div class="turn-box-item rest-box" id="dm-tbox-6">! 6</div>
+      </div>
+
+      <div class="flex align-center gap-4 border padding-4 bg-white mb-5" id="dm-active-zone-row" style="display:none;">
+        <span class="bold" style="font-size:0.75rem; font-family:var(--font-heading); flex-shrink:0;">ZONA ACTUAL:</span>
+        <select id="dm-active-zone-select" class="dm-select flex-1" style="min-height:28px; font-size:0.8rem; padding:1px 4px;" onchange="DMModules.onActiveZoneChange(this.value)">
+          <option value="">Sin zona fijada (Preguntar en cada encuentro)</option>
+        </select>
+      </div>
+
+      <div class="flex justify-end align-center mt-5">
+        <button type="button" class="hp-btn btn-danger" style="font-size:0.75rem; padding:4px 10px;" onclick="DMNetwork.masterLongRest()">Descanso Largo (8 horas)</button>
+      </div>
+    </div>
+
+    <!-- ========================================== -->
+    <!-- PAGINA 2: COMBATE ACTIVO Y ENCUENTROS     -->
+    <!-- ========================================== -->
+    <div class="page-break">GESTIÓN DE COMBATE Y ENCUENTROS</div>
+
+    <div class="flex justify-between align-center mb-5 flex-wrap gap-4">
+      <h2 style="margin:0;">Combate Activo</h2>
+      <div class="flex gap-4 flex-wrap">
+        <button type="button" id="btn-deploy-enemies" class="btn-action clickable btn-dark" style="font-size:0.8rem; background:#0056b3; color:#fff;" onclick="DMCombat.deployPreparedEnemies()">
+          LANZAR ENEMIGOS A LA MESA
+        </button>
+        <button type="button" class="btn-action clickable btn-danger" style="font-size:0.8rem;" onclick="DMCombat.clearCombatTracker()">Limpiar Combate</button>
+      </div>
+    </div>
+
+    <div class="border padding-6 bg-light mb-5 flex-col gap-4">
+      <div class="flex justify-between align-center border-bottom pb-3 flex-wrap gap-4">
+        <div class="flex align-center gap-4">
+          <span class="bold" style="font-size:0.75rem; font-family:var(--font-heading);">ESTADO DEL ASALTO:</span>
+          <span id="dm-turn-indicator-badge" class="trait-badge" style="background:#555;">COMBATE INACTIVO</span>
+        </div>
+        <div class="flex gap-4">
+          <button type="button" id="btn-dm-open-declarations" class="btn-action clickable" style="display:none; background:#856404; color:#fff; font-size:0.8rem; padding:4px 10px; font-weight:bold;" onclick="DMCombat.openMonsterDeclarationModal()">ABRIR DECLARACIONES</button>
+          <button type="button" id="btn-dm-confirm-turn" class="btn-action clickable" style="display:none; background:#b71c1c; color:#fff; font-size:0.8rem; padding:4px 10px; font-weight:bold;" onclick="DMCombat.confirmMonsterTurn()">CONFIRMAR TURNO ENEMIGO</button>
+          <button type="button" id="btn-dm-cancel-turn" class="btn-action clickable" style="display:none; background:#444; color:#fff; font-size:0.8rem; padding:4px 10px;" onclick="DMCombat.cancelAllMonsterPlans()">Cancelar Planes</button>
+          <button type="button" id="btn-dm-resume-combat" class="btn-action clickable" style="display:none; background:#856404; color:#fff; font-size:0.8rem; padding:4px 10px;" onclick="DMCombat.resumeCombat()">Reanudar Combate</button>
+        </div>
+      </div>
+
+      <details class="ose-sequence-details" style="font-size:0.75rem; padding:6px 8px; background:#fff8e1; border:1px solid #ffc107; border-radius:2px; line-height:1.35; margin-top:8px;">
+        <summary><b>Secuencia OSE automática</b></summary>
+        <div style="margin-top:6px;">OSE: <b>declarar hechizos y retiradas → iniciativa → actúa el bando vencedor (moral pendiente → movimiento → ataques a distancia → hechizos → cuerpo a cuerpo) → actúan los demás bandos en orden de iniciativa</b>. Las acciones normales no requieren declaración según el SRD; esta interfaz permite además dejar planificadas las acciones para que el Árbitro pueda ordenar y revisar la resolución. La distancia se comprueba al resolver cada ataque. Cada acción se narra y muestra sus tiradas.</div>
+      </details>
+    </div>
+
+    <!-- GRID TÁCTICO BATTLEMAP -->
+    <div id="grid-container" style="display: block; margin-bottom: 10px;">
+      <div class="grid-toolbar flex justify-between align-center flex-wrap gap-4">
+        <div class="flex align-center gap-4">
+          <span class="bold" style="font-size: 0.75rem;">ESCALA:</span>
+          <select id="grid-scale-select" class="dm-select" style="min-height:36px; font-size:0.8rem; padding:4px 6px;" onchange="DMCombat.setGridScale(this.value)">
+            <option value="10" selected>10 pies / celda (Mazmorra OSE)</option>
+            <option value="5">5 pies / celda (Táctico)</option>
+            <option value="30">10 yardas / celda (Exterior)</option>
+          </select>
+        </div>
+        <div class="grid-toolbar-actions flex gap-4 align-center flex-wrap">
+          <label class="dm-unlock-checkbox" title="Protege los tokens de los PJ contra arrastres accidentales. Desmárcalo para habilitar el movimiento manual libre del Árbitro.">
+            <input type="checkbox" id="chk-dm-unlock-move" checked onchange="DMCombat.onUnlockMoveChange(this.checked)">
+            <span>Bloquear tokens</span>
+          </label>
+          <select id="grid-module-maps-select" class="dm-select" style="min-height:36px; font-size:0.8rem; padding:4px 6px; display:none;" onchange="DMCombat.setGridBackgroundFromModule(this.value)">
+            <option value="">Mapas del Módulo...</option>
+          </select>
+          <button type="button" class="btn-action clickable btn-small" style="font-size:0.78rem; padding:6px 8px;" onclick="DMCanvas.openGridCalibrator()">Calibrar 3x3</button>
+          <button type="button" class="btn-action clickable btn-small" style="font-size:0.78rem; padding:6px 8px; background:#0056b3; color:#fff;" onclick="DMCanvas.openBrushCropper()">Pincel</button>
+          <button type="button" class="btn-action clickable btn-small" style="font-size:0.78rem; padding:6px 8px;" onclick="DMCombat.triggerLoadGridImageFile()">Cargar JPG</button>
+          <input type="file" id="grid-bg-file-input" accept="image/*" style="display:none" onchange="DMCombat.loadGridBackgroundFromFile(this)">
+          <button type="button" class="btn-action clickable btn-small" style="font-size:0.78rem; padding:6px 8px; background:#555; color:#fff;" onclick="DMCombat.resetGridBackground()" title="Quita cualquier mapa cargado y vuelve a combate abstracto (solo tokens, sin exigir recorte)">Sin mapa (abstracto)</button>
+          <button type="button" class="btn-action clickable btn-small" style="font-size:0.78rem; padding:6px 8px;" onclick="DMCombat.resetGridZoom()" title="Restablecer zoom al 100%">Zoom 100%</button>
+          <button type="button" class="btn-action clickable btn-small" style="font-size:0.78rem; padding:6px 8px; background:#4a148c; color:#fff;" onclick="DMCombat.openCoverModal()" title="Fijar cobertura de cada combatiente frente a ataques a distancia">Cobertura</button>
+          <span id="grid-pending-crop-badge" style="display:none; background:#b8860b; color:#fff; font-family:var(--font-heading); font-size:0.72rem; font-weight:bold; padding:5px 8px; border-radius:2px;" title="Hay un mapa cargado que todavía no se ha recortado con el Pincel. No se puede lanzar combate hasta recortarlo o descartarlo con 'Sin mapa'.">⚠ MAPA SIN RECORTAR</span>
+        </div>
+      </div>
+      <div id="grid-board" class="grid-board"></div>
+    </div>
+
+    <div class="border padding-6 bg-light mb-5 flex-col gap-4">
+      <div class="flex justify-between align-center border-bottom pb-3">
+        <span class="bold" style="font-family:var(--font-heading); font-size:0.85rem;">TIRADAS DE ENCUENTRO (SE TRANSMITEN AL GRUPO):</span>
+      </div>
+      <div class="flex gap-4 flex-wrap">
+        <button type="button" class="btn-action clickable flex-1" style="font-size:0.8rem; justify-content:center;" onclick="DMCombat.rollSurprise()">Sorpresa (1d6)</button>
+        <button type="button" class="btn-action clickable flex-1" style="font-size:0.8rem; justify-content:center;" onclick="DMCombat.rollMonsterReaction()">Reacción (2d6)</button>
+        <button type="button" class="btn-action clickable flex-1" style="font-size:0.8rem; justify-content:center;" onclick="DMCombat.rollInitiativeAll()">Iniciativa Libre (1d6)</button>
+        <button type="button" class="btn-action clickable btn-danger flex-1" style="font-size:0.8rem; justify-content:center;" onclick="DMCombat.openMoraleModal()">Moral (2d6)</button>
+      </div>
+    </div>
+
+    <div class="border padding-6 bg-light mb-5 flex-col gap-4">
+      <div class="flex justify-between align-center border-bottom pb-3">
+        <span class="bold" style="font-family:var(--font-heading); font-size:0.85rem;">OBJETOS EN EL SUELO (VISIBLES PARA TODOS):</span>
+      </div>
+      <div id="ground-items-panel" class="flex-col gap-4">
+        <div class="italic text-muted" style="font-size:0.8rem;">No hay objetos en el suelo.</div>
+      </div>
+    </div>
+
+    <div id="combat-active-list" class="flex-col gap-4 mb-10">
+      <div class="text-center italic text-muted" style="padding:12px; border:1px dashed #ccc;">No hay enemigos en combate. Añade criaturas desde el Bestiario o desde el Módulo.</div>
+    </div>
+
+    <!-- ========================================== -->
+    <!-- PAGINA 3: BESTIARIO                        -->
+    <!-- ========================================== -->
+    <div class="page-break">BESTIARIO Y LISTAS DE ENCUENTROS</div>
+
+    <div class="flex justify-between align-center flex-wrap gap-4 mb-5">
+      <h2 style="margin:0;">Bestiario Oficial OSE</h2>
+      <div class="flex gap-4 flex-wrap">
+        <button type="button" class="btn-action clickable" style="font-size:0.8rem; background:#0056b3; color:#fff;" onclick="DMModules.openCustomMonsterModal()">+ Criatura Personalizada</button>
+        <button type="button" class="btn-action clickable" style="font-size:0.8rem;" onclick="DMModules.promptCreateFavoriteList()">+ Nueva Lista Favoritos</button>
+      </div>
+    </div>
+
+    <div class="flex align-center gap-5 mb-5 border padding-4 bg-light">
+      <span class="bold" style="font-size:0.75rem; font-family:var(--font-heading); flex-shrink:0;">LISTA ACTIVA:</span>
+      <select id="favorite-lists-select" class="dm-select flex-1" style="min-height:28px; font-size:0.85rem; padding:1px 4px;" onchange="DMModules.onFavoriteListChange()">
+        <option value="all" selected>Bestiario Completo (Todas las categorías)</option>
+      </select>
+    </div>
+
+    <input type="text" id="bestiary-search" placeholder="Buscar criatura por nombre..." class="notes-area border mb-5" style="padding:6px; font-family:var(--font-heading); font-size:0.95rem;" onkeyup="DMModules.filterBestiary(this.value)">
+
+    <div id="bestiary-categories-accordion" class="flex-col gap-5 mb-10"></div>
+
+    <!-- ========================================== -->
+    <!-- PAGINA 4: TESOROS Y EXPERIENCIA            -->
+    <!-- ========================================== -->
+    <div class="page-break">TESOROS Y REPARTO DE PX (SRD OSE)</div>
+
+    <h2>Reparto de Experiencia</h2>
+    <div class="border padding-6 bg-light mb-5 flex-col gap-5">
+      <div class="italic text-muted" style="font-size:0.75rem;">Reglas OSE: 1 mo de tesoro no mágico = 1 PX. PJs reciben porción entera; ayudantes reciben 50% (media porción).</div>
+      <div class="flex gap-5">
+        <div class="flex-col flex-1 justify-between">
+          <span class="bold" style="font-size:0.7rem;">PX POR MONSTRUOS:</span>
+          <input type="number" id="xp-monsters-input" class="dm-input" value="0" min="0" style="text-align:center; font-weight:bold; margin-top:4px;">
+        </div>
+        <div class="flex-col flex-1 justify-between">
+          <span class="bold" style="font-size:0.7rem;">TESORO RECUPERADO (mo):</span>
+          <input type="number" id="xp-treasure-input" class="dm-input" value="0" min="0" style="text-align:center; font-weight:bold; margin-top:4px;">
+        </div>
+      </div>
+      <label class="flex align-center gap-5 clickable">
+        <input type="checkbox" id="xp-retainers-check" checked style="width:16px; height:16px;">
+        <span style="font-size:0.8rem;">Aplicar 1/2 porción (50%) a Sirvientes / Ayudantes contratados</span>
+      </label>
+      <button type="button" class="btn-rest" style="justify-content:center; padding:8px; font-size:0.95rem;" onclick="DMApp.calculateAndDistributeGroupXP()">
+        CALCULAR Y REPARTIR PX A TODOS LOS CONECTADOS
+      </button>
+    </div>
+
+    <h3>Asignación Individual de PX</h3>
+    <div class="flex gap-4 align-center mb-5 border padding-4 bg-white">
+      <select id="xp-manual-player-select" class="dm-select flex-1" style="min-height:32px; font-size:0.85rem;"></select>
+      <input type="number" id="xp-manual-amount" class="dm-input" style="width:80px; min-height:32px; text-align:center; font-weight:bold;" placeholder="PX">
+      <button type="button" class="hp-btn" style="height:32px;" onclick="DMApp.giveManualXP()">ASIGNAR</button>
+    </div>
+
+    <h2>Compendio de Tesoros Mágicos (SRD)</h2>
+    <div class="border padding-6 bg-light mb-10 flex-col gap-4">
+      <p class="italic text-muted" style="margin:0; font-size:0.8rem;">Explora y entrega armas, armaduras, pociones, anillos y objetos mágicos oficiales.</p>
+      <button type="button" class="btn-action clickable" style="justify-content:center; background:#b8860b; color:#fff; padding:8px; font-size:0.95rem;" onclick="DMModules.openTreasureCompendiumModal()">
+        ABRIR COMPENDIO DE TESOROS (BUSCAR / AÑADIR)
+      </button>
+    </div>
+
+    <!-- ========================================== -->
+    <!-- PAGINA 5: MÓDULOS                          -->
+    <!-- ========================================== -->
+    <div class="page-break">MÓDULOS Y AVENTURAS HTML</div>
+
+    <div class="flex justify-between align-center mb-5 flex-wrap gap-4">
+      <h2 style="margin:0;">Lector de Módulos</h2>
+      <div class="flex gap-4">
+        <input type="file" id="custom-module-file" style="display:none;" accept=".html,.json" onchange="DMModules.loadCustomModuleFile(event)">
+        <button type="button" class="btn-action clickable" style="font-size:0.8rem;" onclick="document.getElementById('custom-module-file').click()">+ Cargar Módulo HTML</button>
+        <button type="button" id="btn-close-module" class="btn-action clickable btn-danger" style="font-size:0.8rem; display:none;" onclick="DMModules.closeLoadedModule()">Cerrar Módulo</button>
+      </div>
+    </div>
+
+    <div id="module-master-controls" class="flex gap-4 mb-5" style="display:none;">
+      <button type="button" class="btn-action clickable flex-1" style="font-size:0.75rem; justify-content:center;" onclick="DMModules.toggleAllRooms(true)">Expandir Todas las Salas</button>
+      <button type="button" class="btn-action clickable flex-1" style="font-size:0.75rem; justify-content:center;" onclick="DMModules.toggleAllRooms(false)">Plegar Todo el Módulo</button>
+    </div>
+
+    <div id="module-rooms-accordion" class="flex-col gap-5 mb-10">
+      <div class="text-center italic text-muted" style="padding:20px; border:2px dashed #000; background:#f9f9f9;">
+        Pulsa "+ Cargar Módulo HTML" para importar cualquier aventura estructurada.
+      </div>
+    </div>
+
+    <!-- ========================================== -->
+    <!-- PAGINA 6: REGISTRO                         -->
+    <!-- ========================================== -->
+    <div class="page-break">REGISTRO DE LA SESIÓN</div>
+
+    <div class="flex justify-between align-center mb-5">
+      <h2 style="margin:0;">Registro de Eventos y Tiradas Ocultas</h2>
+      <button type="button" class="btn-action clickable btn-danger" style="font-size:0.75rem;" onclick="DMApp.clearLog()">Limpiar Log</button>
+    </div>
+    <div id="event-log" class="log-box flex-col mb-10">
+      <div class="log-entry sys-msg">[SISTEMA] Consola del Árbitro iniciada y lista para la sesión.</div>
+    </div>
+
+    <div style="text-align: center; font-size: 0.7rem; color: #555; margin-top: 15px;">Old-School Essentials — Consola de Árbitro Automatizada</div>
+  </div>
+
+  <!-- BOTONES FLOTANTES FAB -->
+  <div class="fab-container" id="dm-fab-container" style="display:none;">
+    <button type="button" class="fab-btn" id="fab-dm-dice" onclick="DMApp.openFreeDiceModal()" title="Lanzador Libre de Dados">
+      <svg viewBox="0 0 24 24">
+        <polygon points="12 2 21 7 21 17 12 22 3 17 3 7" />
+        <polygon points="12 6.5 18.5 15 5.5 15" />
+        <line x1="12" y1="2" x2="12" y2="6.5" />
+        <line x1="21" y1="7" x2="18.5" y2="15" />
+        <line x1="21" y1="17" x2="18.5" y2="15" />
+        <line x1="12" y1="22" x2="18.5" y2="15" />
+        <line x1="12" y1="22" x2="5.5" y2="15" />
+        <line x1="3" y1="17" x2="5.5" y2="15" />
+        <line x1="3" y1="7" x2="5.5" y2="15" />
+        <line x1="12" y1="6.5" x2="21" y2="7" />
+        <line x1="12" y1="6.5" x2="3" y2="7" />
+      </svg>
+    </button>
+    <button type="button" class="fab-btn" id="fab-dm-hourglass" onclick="DMNetwork.masterAdvanceTime(10)" title="Avanzar 1 Turno (+10 min)">
+      <svg viewBox="0 0 24 24"><path d="M5 2h14v3l-5 5 5 5v3H5v-3l5-5-5-5V2z"/><line x1="7" y1="2" x2="17" y2="2"/><line x1="7" y1="22" x2="17" y2="22"/><line x1="10" y1="14" x2="14" y2="14"/></svg>
+    </button>
+  </div>
+
+  <!-- MODAL: REGISTRAR Y SAQUEAR CADÁVER -->
+  <div id="dm-loot-modal" class="modal-overlay" style="z-index: 100016;" onclick="if(event.target===this) document.getElementById('dm-loot-modal').style.display='none'">
+    <div class="modal-content" style="max-width:420px;">
+      <div class="modal-header">
+        <h3 id="dm-loot-title" style="color:white; margin:0;">BOTÍN</h3>
+        <button type="button" class="btn-delete" onclick="document.getElementById('dm-loot-modal').style.display='none'">✕</button>
+      </div>
+      <div class="modal-body" id="dm-loot-body" style="padding:12px; gap:8px;"></div>
+    </div>
+  </div>
+
+  <!-- MODAL: INFO DEL MONSTRUO EN COMBATE -->
+  <div id="combat-monster-info-modal" class="modal-overlay" style="z-index: 100018;" onclick="if(event.target===this) document.getElementById('combat-monster-info-modal').style.display='none'">
+    <div class="modal-content" style="max-width:420px;">
+      <div class="modal-header">
+        <h3 id="combat-minfo-title" style="color:white; margin:0;">ESTADÍSTICAS</h3>
+        <button type="button" class="btn-delete" onclick="document.getElementById('combat-monster-info-modal').style.display='none'">✕</button>
+      </div>
+      <div class="modal-body" id="combat-minfo-body" style="padding:12px; font-size:0.9rem; line-height:1.4;"></div>
+    </div>
+  </div>
+
+  <!-- MODAL: CREADOR DE CRIATURA PERSONALIZADA -->
+  <div id="dm-custom-monster-modal" class="modal-overlay" style="z-index: 100020;" onclick="if(event.target===this) document.getElementById('dm-custom-monster-modal').style.display='none'">
+    <div class="modal-content" style="max-width:420px;">
+      <div class="modal-header">
+        <h3 style="color:white; margin:0;">CRIATURA PERSONALIZADA</h3>
+        <button type="button" class="btn-delete" onclick="document.getElementById('dm-custom-monster-modal').style.display='none'">✕</button>
+      </div>
+      <div class="modal-body" style="padding:15px; gap:8px;">
+        <label class="bold" style="font-size:0.75rem;">NOMBRE:</label>
+        <input type="text" id="custom-monster-name" class="dm-input" placeholder="Ej. Bandido, Culto renegado...">
+
+        <div class="flex gap-6">
+          <div class="flex-col flex-1">
+            <label class="bold" style="font-size:0.75rem;">PG:</label>
+            <input type="text" id="custom-monster-hp" class="dm-input" placeholder="Ej. 9">
+          </div>
+          <div class="flex-col flex-1">
+            <label class="bold" style="font-size:0.75rem;">CA (descendente):</label>
+            <input type="text" id="custom-monster-ac" class="dm-input" placeholder="Ej. 6 [13]">
+          </div>
+        </div>
+
+        <label class="bold" style="font-size:0.75rem;">ATAQUE(S) (formato OSE, ej. "1 × espada (1d8)"):</label>
+        <input type="text" id="custom-monster-attack" class="dm-input" placeholder="1 × arma (1d6)">
+
+        <div class="flex gap-6">
+          <div class="flex-col flex-1">
+            <label class="bold" style="font-size:0.75rem;">MORAL:</label>
+            <input type="number" id="custom-monster-morale" class="dm-input" value="7" min="2" max="12">
+          </div>
+          <div class="flex-col flex-1">
+            <label class="bold" style="font-size:0.75rem;">MOVIMIENTO (pies/asalto):</label>
+            <input type="number" id="custom-monster-move" class="dm-input" value="40" min="0">
+          </div>
+        </div>
+
+        <label class="bold" style="font-size:0.75rem;">TIRADAS DE SALVACIÓN (opcional):</label>
+        <div class="flex gap-6" style="align-items:flex-end;">
+          <div class="flex-col flex-1">
+            <input type="text" id="custom-monster-save-shortcut" class="dm-input" placeholder="Ej. G1, L2, C5, M3...">
+          </div>
+          <button type="button" class="btn-action clickable btn-small" style="font-size:0.72rem; padding:8px 10px; white-space:nowrap;" onclick="DMModules.applySaveShortcut()">Rellenar ▸</button>
+        </div>
+        <div class="italic text-muted" style="font-size:0.68rem; margin:-4px 0 2px;">Atajo: letra de clase (G=Guerrero, C=Clérigo, M=Mago, L=Ladrón) + nivel. Usa como un guerrero/clérigo/mago/ladrón de ese nivel del SRD. Rellena las cinco categorías si no utilizas el atajo.</div>
+        <div id="custom-monster-save-grid" style="display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;align-items:end;width:100%;">
+          <div class="flex-col"><label style="font-size:0.62rem;white-space:nowrap;">M</label><input type="number" id="custom-monster-save-m" class="dm-input" placeholder="14" style="width:100%;min-width:0;text-align:center;font-size:0.82rem;"></div>
+          <div class="flex-col"><label style="font-size:0.62rem;white-space:nowrap;">V</label><input type="number" id="custom-monster-save-v" class="dm-input" placeholder="15" style="width:100%;min-width:0;text-align:center;font-size:0.82rem;"></div>
+          <div class="flex-col"><label style="font-size:0.62rem;white-space:nowrap;">P</label><input type="number" id="custom-monster-save-p" class="dm-input" placeholder="16" style="width:100%;min-width:0;text-align:center;font-size:0.82rem;"></div>
+          <div class="flex-col"><label style="font-size:0.62rem;white-space:nowrap;">A</label><input type="number" id="custom-monster-save-a" class="dm-input" placeholder="17" style="width:100%;min-width:0;text-align:center;font-size:0.82rem;"></div>
+          <div class="flex-col"><label style="font-size:0.62rem;white-space:nowrap;">H</label><input type="number" id="custom-monster-save-h" class="dm-input" placeholder="18" style="width:100%;min-width:0;text-align:center;font-size:0.82rem;"></div>
+        </div>
+
+        <label class="bold" style="font-size:0.75rem;">BOTÍN INICIAL (opcional, separado por comas):</label>
+        <input type="text" id="custom-monster-loot" class="dm-input" placeholder="Ej. 15 mo, Daga +1">
+
+        <button type="button" class="btn-action clickable" style="width:100%; justify-content:center; padding:8px; margin-top:6px; background:#1b5e20; color:#fff;" onclick="DMModules.submitCustomMonster()">AÑADIR AL COMBATE</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: CONJUROS PARA MONSTRUOS -->
+  <div id="monster-spell-modal" class="modal-overlay" style="z-index: 100019;" onclick="if(event.target===this) document.getElementById('monster-spell-modal').style.display='none'">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h3 id="monster-spell-modal-title" style="color:white; margin:0;">CONJUROS DE LA CRIATURA</h3>
+        <button type="button" class="btn-delete" onclick="document.getElementById('monster-spell-modal').style.display='none'">✕</button>
+      </div>
+      <div class="modal-body" id="monster-spell-modal-list"></div>
+    </div>
+  </div>
+
+  <!-- MODAL: INFO DE CONJURO -->
+  <div id="spell-info-modal" class="modal-overlay" style="z-index: 100021;" onclick="if(event.target===this) document.getElementById('spell-info-modal').style.display='none'">
+    <div class="modal-content" style="max-width:450px;">
+      <div class="modal-header">
+        <h3 id="spell-info-title" style="color:white; margin:0;">INFO</h3>
+        <button type="button" class="btn-delete" onclick="document.getElementById('spell-info-modal').style.display='none'">✕</button>
+      </div>
+      <div class="modal-body" style="padding:15px; text-align:left;">
+        <div style="font-size:0.85rem; color:#444; margin-bottom:10px; border-bottom:1px solid #ccc; padding-bottom:6px;">
+          <strong>Alcance:</strong> <span id="spell-info-range"></span><br>
+          <strong>Duración:</strong> <span id="spell-info-duration"></span>
+        </div>
+        <div id="spell-info-desc" style="line-height:1.5; font-size:0.95rem; white-space:pre-wrap;"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: LIENZO INTERACTIVO (PINCEL / CALIBRADOR) -->
+  <div id="dm-canvas-modal" style="display:none;">
+    <div class="canvas-top-bar">
+      <span id="dm-canvas-title" class="bold" style="font-family:var(--font-heading); font-size:0.95rem;">PINCEL DE CARTÓGRAFO</span>
+      <button type="button" class="btn-delete" onclick="DMCanvas.closeCanvasModal()">✕</button>
+    </div>
+
+    <div id="dm-canvas-container">
+      <canvas id="dm-canvas-surface"></canvas>
+    </div>
+
+    <div class="canvas-floating-toolbar">
+      <div id="dm-canvas-brush-tools" class="flex align-center justify-between gap-5 flex-1 flex-wrap">
+        <div class="canvas-btn-group">
+          <button type="button" id="btn-tool-brush" class="canvas-btn active" onclick="DMCanvas.setTool('brush')">Pincel</button>
+          <button type="button" id="btn-tool-eraser" class="canvas-btn" onclick="DMCanvas.setTool('eraser')">Goma</button>
+          <button type="button" id="btn-tool-rect-brush" class="canvas-btn" onclick="DMCanvas.setTool('rect-brush')" title="Arrastra para pintar un rectángulo entero">▭ Pintar Rect.</button>
+          <button type="button" id="btn-tool-rect-eraser" class="canvas-btn" onclick="DMCanvas.setTool('rect-eraser')" title="Arrastra para borrar un rectángulo entero">▭ Borrar Rect.</button>
+        </div>
+
+        <div class="canvas-btn-group">
+          <button type="button" id="btn-size-12" class="canvas-btn" onclick="DMCanvas.setBrushSize(12)">Fino</button>
+          <button type="button" id="btn-size-25" class="canvas-btn active" onclick="DMCanvas.setBrushSize(25)">Medio</button>
+          <button type="button" id="btn-size-45" class="canvas-btn" onclick="DMCanvas.setBrushSize(45)">Grueso</button>
+        </div>
+
+        <div class="canvas-btn-group">
+          <button type="button" class="canvas-btn" onclick="DMCanvas.clearDrawing()">Limpiar</button>
+          <button type="button" class="canvas-btn canvas-btn-send" onclick="DMCanvas.sendCroppedSnippetToPlayers()">ENVIAR RECORTE</button>
+        </div>
+
+        <div class="canvas-btn-group">
+          <button type="button" id="btn-toggle-tokens" class="canvas-btn active" onclick="DMCanvas.toggleShowTokens()">Tokens: ON</button>
+        </div>
+      </div>
+
+      <div id="dm-canvas-calib-tools" class="flex align-center justify-between gap-5 flex-1 flex-wrap" style="display:none;">
+        <span class="italic text-muted" style="font-size:0.8rem; color:#fff;">Arrastra sobre un bloque de 3x3 casillas de la cuadrícula.</span>
+        <div class="canvas-btn-group">
+          <button type="button" class="canvas-btn" onclick="DMCanvas.clearDrawing()">Reintentar</button>
+          <button type="button" class="canvas-btn canvas-btn-send" onclick="DMCanvas.applyGridCalibration()">APLICAR CALIBRACIÓN</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL DE AJUSTES GENERALES DEL DM -->
+  <div id="dm-settings-modal" class="modal-overlay" onclick="if(event.target===this) DMApp.closeSettingsModal()">
+    <div class="modal-content" style="max-width:360px;">
+      <div class="modal-header">
+        <h3 style="color:white; margin:0; letter-spacing:1px;">AJUSTES DEL ÁRBITRO</h3>
+        <button type="button" class="btn-delete" onclick="DMApp.closeSettingsModal()">✕</button>
+      </div>
+      <div class="modal-body" style="padding:15px; gap:10px; text-align:left;">
+        <div>
+          <span style="font-family:var(--font-heading); font-size:0.85rem; font-weight:bold;">MODO DEL TIME TRACKER:</span>
+          <select id="cfg-dm-tracker-mode" class="dm-select" style="margin-top:2px;">
+            <option value="both" selected>Panel fijo y Botón flotante (ambos)</option>
+            <option value="floating">Botón flotante (solo)</option>
+            <option value="fixed">Panel fijo (solo)</option>
+            <option value="disabled">Desactivado</option>
+          </select>
+        </div>
+        <div>
+          <span style="font-family:var(--font-heading); font-size:0.85rem; font-weight:bold;">RESOLUCIÓN DE ENCUENTROS:</span>
+          <select id="cfg-dm-encounter-mode" class="dm-select" style="margin-top:2px;">
+            <option value="auto" selected>Automático por Zona Fijada</option>
+            <option value="prompt">Preguntar siempre (Selector emergente)</option>
+            <option value="manual">Manual / Solo aviso</option>
+          </select>
+        </div>
+        <div>
+          <span style="font-family:var(--font-heading); font-size:0.85rem; font-weight:bold;">FRECUENCIA DE ENCUENTROS:</span>
+          <select id="cfg-dm-encounter-freq" class="dm-select" style="margin-top:2px;">
+            <option value="1">Cada 1 turno (Zona de peligro extremo)</option>
+            <option value="2" selected>Cada 2 turnos (Estándar OSE)</option>
+            <option value="3">Cada 3 turnos</option>
+            <option value="4">Cada 4 turnos</option>
+            <option value="0">Desactivado</option>
+          </select>
+        </div>
+        <div>
+          <span style="font-family:var(--font-heading); font-size:0.85rem; font-weight:bold;">PROBABILIDAD DE ENCUENTRO:</span>
+          <select id="cfg-dm-encounter-chance" class="dm-select" style="margin-top:2px;">
+            <option value="1">1 en 1d6 (Mazmorra despejada)</option>
+            <option value="2" selected>1-2 en 1d6 (Estándar OSE)</option>
+            <option value="3">1-3 en 1d6 (Zona hostil)</option>
+            <option value="4">1-4 en 1d6 (Alta densidad de monstruos)</option>
+            <option value="5">1-5 en 1d6 (Enjambre / Peligro crítico)</option>
+          </select>
+        </div>
+        <div>
+          <span style="font-family:var(--font-heading); font-size:0.85rem; font-weight:bold;">INICIATIVA CON MOD. DES:</span>
+          <select id="cfg-dm-init-dex-mod" class="dm-select" style="margin-top:2px;">
+            <option value="off" selected>Desactivado (OSE estándar, 1d6 por bando)</option>
+            <option value="on">Activado (1d6 + Mod. DES del bando PJ)</option>
+          </select>
+        </div>
+        <div>
+          <span style="font-family:var(--font-heading); font-size:0.85rem; font-weight:bold;">SISTEMA DE CA:</span>
+          <select id="cfg-dm-ac-system" class="dm-select" style="margin-top:2px;">
+            <option value="desc" selected>CA Descendente (OSE clásico)</option>
+            <option value="asc">CA Ascendente (CAA)</option>
+          </select>
+        </div>
+        <label class="flex align-center gap-8 clickable">
+          <input type="checkbox" id="cfg-dm-early-warning" checked style="width:18px; height:18px;">
+          <span style="font-size:0.85rem;">Avisos preventivos (Turno 5 fatiga, luces y magia agotándose)</span>
+        </label>
+        <label class="flex align-center gap-8 clickable">
+          <input type="checkbox" id="cfg-dm-free-dice" checked style="width:18px; height:18px;">
+          <span style="font-size:0.85rem;">Mostrar botón flotante del dado d20</span>
+        </label>
+        <button type="button" class="btn-action clickable mt-5" style="justify-content:center; padding:8px; font-size:1rem;" onclick="DMApp.saveSettingsModal()">GUARDAR AJUSTES</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL DE AVISO DE TURNO / ENCUENTROS -->
+  <div id="dm-turn-alert-modal" class="modal-overlay" style="z-index:100003;" onclick="if(event.target===this) document.getElementById('dm-turn-alert-modal').style.display='none'">
+    <div class="modal-content" style="max-width:360px; text-align:center;">
+      <div class="modal-header" style="justify-content:center;">
+        <h3 style="color:white; margin:0; letter-spacing:1px;">TURNO REGISTRADO (+10 MIN)</h3>
+      </div>
+      <div class="modal-body" style="padding:12px; gap:8px;">
+        <div class="flex justify-between align-center border padding-4 bg-light">
+          <span style="font-family:var(--font-heading); font-size:1.05rem; font-weight:bold;" id="dm-alert-time-display">Día 1 — 08:10</span>
+          <span class="trait-badge" id="dm-alert-fatigue-badge">FATIGA: 1/6</span>
+        </div>
+
+        <div class="turn-boxes-grid" id="dm-alert-turn-boxes">
+          <div class="turn-box-item" id="dm-atbox-1">1</div>
+          <div class="turn-box-item" id="dm-atbox-2">2</div>
+          <div class="turn-box-item" id="dm-atbox-3">3</div>
+          <div class="turn-box-item" id="dm-atbox-4">4</div>
+          <div class="turn-box-item" id="dm-atbox-5">5</div>
+          <div class="turn-box-item rest-box" id="dm-atbox-6">! 6</div>
+        </div>
+
+        <div id="dm-alert-lights-status" style="font-size:0.8rem; font-family:var(--font-heading); text-align:left; padding:4px 6px; border:1px solid #ccc; background:#fff;"></div>
+        <div id="dm-alert-spells-status" style="font-size:0.8rem; font-family:var(--font-heading); text-align:left; padding:4px 6px; border:1px solid #ccc; background:#fff; display:none;"></div>
+        <div id="dm-alert-messages-list" class="flex-col gap-4 mt-2"></div>
+
+        <div class="flex gap-4 mt-5 flex-wrap">
+          <button type="button" class="btn-action clickable flex-1" style="background:#fff; color:#000; border:2px solid #000; padding:6px; font-size:0.8rem;" onclick="DMNetwork.masterShortRest(); document.getElementById('dm-turn-alert-modal').style.display='none';">DESCANSO (10 MIN)</button>
+          <button type="button" class="btn-action clickable flex-1" style="background:#000; color:#fff; padding:6px; font-size:0.9rem;" onclick="document.getElementById('dm-turn-alert-modal').style.display='none'">ACEPTAR</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: DETALLES Y GESTIÓN DEL JUGADOR -->
+  <div id="player-details-modal" class="modal-overlay" onclick="if(event.target===this) DMApp.closePlayerDetails()">
+    <div class="modal-content" style="max-width:380px;">
+      <div class="modal-header">
+        <h3 id="pmodal-title" style="color:white; margin:0;">PERSONAJE</h3>
+        <button type="button" class="btn-delete" onclick="DMApp.closePlayerDetails()">✕</button>
+      </div>
+      <div class="modal-body" id="pmodal-body" style="padding:10px; gap:8px;"></div>
+    </div>
+  </div>
+
+  <!-- MODAL: FICHA COMPLETA DEL JUGADOR -->
+  <div id="player-fullsheet-modal" class="modal-overlay" onclick="if(event.target===this) document.getElementById('player-fullsheet-modal').style.display='none'">
+    <div class="modal-content" style="max-width:440px; max-height:88vh;">
+      <div class="modal-header">
+        <h3 id="pfullsheet-title" style="color:white; margin:0;">FICHA COMPLETA</h3>
+        <button type="button" class="btn-delete" onclick="document.getElementById('player-fullsheet-modal').style.display='none'">✕</button>
+      </div>
+      <div class="modal-body" id="pfullsheet-body" style="padding:12px; overflow-y:auto;"></div>
+    </div>
+  </div>
+
+  <!-- MODAL: COMPENDIO DE TESOROS CON BUSCADOR -->
+  <div id="treasure-compendium-modal" class="modal-overlay" onclick="if(event.target===this) document.getElementById('treasure-compendium-modal').style.display='none'">
+    <div class="modal-content" style="max-width:440px; max-height:85vh;">
+      <div class="modal-header">
+        <h3 style="color:white; margin:0;">COMPENDIO DE TESOROS (SRD)</h3>
+        <button type="button" class="btn-delete" onclick="document.getElementById('treasure-compendium-modal').style.display='none'">✕</button>
+      </div>
+      <div class="modal-body" style="padding:10px; gap:8px;">
+        <input type="text" id="treasure-search-input" class="notes-area border" placeholder="Buscar tesoro o magia..." style="padding:6px; font-family:var(--font-heading);" onkeyup="DMModules.filterTreasureCompendium(this.value)">
+        <div id="treasure-categories-accordion" class="flex-col gap-4 mt-4" style="max-height:300px; overflow-y:auto; padding:2px;"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: INFO DE MONSTRUO (desde bestiario) -->
+  <div id="monster-info-modal" class="modal-overlay" onclick="if(event.target===this) document.getElementById('monster-info-modal').style.display='none'">
+    <div class="modal-content" style="max-width:420px;">
+      <div class="modal-header">
+        <h3 id="minfo-title" style="color:white; margin:0;">ESTADÍSTICAS</h3>
+        <button type="button" class="btn-delete" onclick="document.getElementById('monster-info-modal').style.display='none'">✕</button>
+      </div>
+      <div class="modal-body" id="minfo-body" style="padding:12px; font-size:0.9rem; line-height:1.4;"></div>
+    </div>
+  </div>
+
+  <!-- MODAL: LANZADOR LIBRE DE DADOS DEL DM -->
+  <div id="free-dice-modal" class="modal-overlay" onclick="if(event.target===this) document.getElementById('free-dice-modal').style.display='none'">
+    <div class="modal-content" style="max-width:340px; text-align:center;">
+      <div class="modal-header">
+        <h3 style="color:white; margin:0;">LANZADOR LIBRE DE DADOS</h3>
+        <button type="button" class="btn-delete" onclick="document.getElementById('free-dice-modal').style.display='none'">✕</button>
+      </div>
+      <div class="modal-body" style="padding:15px; gap:8px;">
+        <div class="grid" style="grid-template-columns:repeat(4, 1fr); gap:5px; display:grid;">
+          <button type="button" class="hp-btn" style="padding:8px 0; font-size:1rem;" onclick="DMCombat.rollDmDie(4)">d4</button>
+          <button type="button" class="hp-btn" style="padding:8px 0; font-size:1rem;" onclick="DMCombat.rollDmDie(6)">d6</button>
+          <button type="button" class="hp-btn" style="padding:8px 0; font-size:1rem;" onclick="DMCombat.rollDmDie(8)">d8</button>
+          <button type="button" class="hp-btn" style="padding:8px 0; font-size:1rem;" onclick="DMCombat.rollDmDie(10)">d10</button>
+          <button type="button" class="hp-btn" style="padding:8px 0; font-size:1rem;" onclick="DMCombat.rollDmDie(12)">d12</button>
+          <button type="button" class="hp-btn" style="padding:8px 0; font-size:1rem;" onclick="DMCombat.rollDmDie(20)">d20</button>
+          <button type="button" class="hp-btn" style="padding:8px 0; font-size:1rem;" onclick="DMCombat.rollDmDie(100)">d100</button>
+          <button type="button" class="hp-btn btn-danger" style="padding:8px 0; font-size:0.75rem;" onclick="DMCombat.rollEncounterCheck(); document.getElementById('free-dice-modal').style.display='none';">Encuentro</button>
+        </div>
+        <div class="flex-col gap-4 mt-5">
+          <input type="text" id="dm-modal-formula" class="dm-input text-center" value="2d6+3" placeholder="Fórmula (ej. 3d6+2)">
+          <button type="button" class="btn-rest" style="justify-content:center; padding:8px;" onclick="DMCombat.rollFormulaModal()">LANZAR FÓRMULA</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL DM: MORAL INTELIGENTE -->
+  <div id="dm-morale-modal" class="modal-overlay" onclick="if(event.target===this) document.getElementById('dm-morale-modal').style.display='none'">
+    <div class="modal-content" style="max-width:380px;">
+      <div class="modal-header">
+        <h3 style="color:white; margin:0;">CHEQUEO DE MORAL</h3>
+        <button type="button" class="btn-delete" onclick="document.getElementById('dm-morale-modal').style.display='none'">✕</button>
+      </div>
+      <div class="modal-body" style="padding:15px; gap:8px;">
+        <p class="italic text-muted" style="margin:0 0 10px 0; font-size:0.85rem;">Selecciona el bando o criatura a realizar el chequeo (2d6):</p>
+        <div id="dm-morale-targets-list" class="flex-col gap-4"></div>
+        <div class="border-top mt-4 pt-4 flex-col gap-4">
+          <span class="bold" style="font-size:0.85rem;">TIRADA LIBRE:</span>
+          <div class="flex gap-4 align-center">
+            <span style="font-size:0.8rem;">Moral Obj:</span>
+            <input type="number" id="dm-morale-input" class="dm-input" value="7" min="2" max="12" style="width:60px; text-align:center; font-weight:bold;">
+            <button type="button" class="btn-action clickable flex-1" style="background:#000; color:#fff; padding:6px; font-size:0.9rem;" onclick="DMCombat.rollMoraleCheck()">Lanzar</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL DM: ELEGIR TABLA DE ENCUENTROS -->
+  <div id="dm-encounter-table-modal" class="modal-overlay" onclick="if(event.target===this) document.getElementById('dm-encounter-table-modal').style.display='none'">
+    <div class="modal-content" style="max-width:360px;">
+      <div class="modal-header">
+        <h3 style="color:white; margin:0;">ENCUENTRO GENERADO</h3>
+        <button type="button" class="btn-delete" onclick="document.getElementById('dm-encounter-table-modal').style.display='none'">✕</button>
+      </div>
+      <div class="modal-body" id="dm-encounter-table-list" style="padding:15px; gap:8px;"></div>
+    </div>
+  </div>
+
+  <!-- MODAL DM: DECLARACIÓN DE ENEMIGOS -->
+  <div id="dm-monster-declaration-modal" class="modal-overlay" style="z-index:100015;" onclick="if(event.target===this) DMCombat.closeMonsterDeclarationModal()">
+    <div class="modal-content" style="max-width:440px;">
+      <div class="modal-header">
+        <div>
+          <h3 style="color:white; margin:0;">DECLARACIÓN DE ENEMIGOS</h3>
+          <span style="color:#aaa; font-size:0.72rem; font-style:italic;">Asalto <span id="monster-declaration-counter">0 / 0</span></span>
+        </div>
+        <button type="button" class="btn-delete" onclick="DMCombat.closeMonsterDeclarationModal()">✕</button>
+      </div>
+      <div class="modal-body" style="padding:10px;">
+        <p class="italic text-muted" style="font-size:0.78rem; margin:0 0 8px 0;">Declara los hechizos y retiradas que necesiten declaración. Las acciones normales pueden planificarse después de la iniciativa; el botón inferior permite dejar el resto como ataque normal.</p>
+        <div id="monster-declaration-list" class="flex-col gap-4"></div>
+        <button type="button" class="btn-action clickable mt-4" style="justify-content:center; padding:8px; background:#444; color:#fff; font-size:0.85rem;" onclick="DMCombat.acceptMonsterDeclarations()">ACEPTAR</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL DM: STAGING DE ENCUENTRO -->
+  <div id="dm-encounter-staging-modal" class="modal-overlay" style="z-index:100017;" onclick="if(event.target===this) document.getElementById('dm-encounter-staging-modal').style.display='none'">
+    <div class="modal-content" style="max-width:400px;">
+      <div class="modal-header">
+        <h3 style="color:white; margin:0;">PREPARAR ENCUENTRO</h3>
+        <button type="button" class="btn-delete" onclick="document.getElementById('dm-encounter-staging-modal').style.display='none'">✕</button>
+      </div>
+      <div class="modal-body" style="padding:12px; gap:8px;">
+        <div class="border padding-6 bg-light">
+          <span class="bold" style="font-size:0.75rem; font-family:var(--font-heading);">ENEMIGOS EN ESPERA:</span>
+          <div id="staging-enemies-summary" class="italic" style="font-size:0.85rem; margin-top:3px;">—</div>
+        </div>
+
+        <label class="flex align-center gap-8 clickable border padding-6">
+          <input type="checkbox" id="staging-check-reaction" style="width:18px; height:18px;">
+          <span style="font-size:0.85rem;">Tirar Reacción (2d6)</span>
+        </label>
+
+        <label class="flex align-center gap-8 clickable border padding-6">
+          <input type="checkbox" id="staging-check-surprise" style="width:18px; height:18px;">
+          <span style="font-size:0.85rem;">Tirar Sorpresa (1-2 en 1d6)</span>
+        </label>
+
+        <div class="italic text-muted" style="font-size:0.72rem; padding:6px; background:#fff8e1; border:1px solid #ffc107; border-radius:2px; line-height:1.3;">
+          Al confirmar: se dibuja la franja de umbral, los enemigos se colocan dentro, y arranca automáticamente la secuencia OSE (declaración → iniciativa → resolución secuencial).
+        </div>
+
+        <button type="button" class="btn-rest" style="justify-content:center; padding:10px; font-size:1rem; margin-top:6px;" onclick="DMCombat.launchEncounter()">
+          LANZAR Y ARRANCAR COMBATE
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- OVERLAY DE ANIMACION DE DADOS -->
+  <div id="dice-result-overlay">
+    <div id="dice-animation-container"></div>
+    <div class="dice-result-panel" id="dice-result-panel">
+      <h3 style="border-bottom:2px solid black; margin-bottom:5px; padding-bottom:3px; font-size:1.3rem;" id="result-title">RESULTADO</h3>
+      <div id="result-breakdown" class="result-text"></div>
+      <div id="result-final" class="result-highlight"></div>
+      <button type="button" class="btn-action" style="justify-content:center; margin-top:10px; font-size:1.1rem; padding:6px;" onclick="document.getElementById('dice-result-overlay').style.display='none'">ACEPTAR</button>
+    </div>
+  </div>
+
+  <!-- SCRIPTS MODULARES -->
+  <script src="https://unpkg.com/peerjs@1.5.1/dist/peerjs.min.js"></script>
+  <script src="bestiario_data.js"></script>
+  <script src="tesoros_data.js"></script>
+  <script src="spells_data.js"></script>
+
+  <script src="dm_app.js"></script>
+  <script src="dm_network.js"></script>
+  <script src="dm_combat.js"></script>
+  <script src="dm_canvas.js"></script>
+  <script src="dm_modules.js"></script>
+
+</body>
+</html>

@@ -1,0 +1,1445 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="theme-color" content="#1a1a1a">
+  <title>Aventuras en la Marca del Este - Hoja de Personaje</title>
+  <link rel="icon" type="image/png" href="favicon.png">
+  <link rel="manifest" href="manifest.json">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700;900&family=MedievalSharp&family=Noto+Serif:ital,wght@0,400;0,700;1,400;1,700&family=Uncial+Antiqua&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body class="ame-theme">
+
+  <!-- WIZARD OVERLAY (ASISTENTE DE CREACIÓN DE AVENTURERO) -->
+  <div id="wizard-overlay" style="display:none; position:fixed; top:0; left:0; right:0; bottom:0; background:rgba(18,18,18,0.96); z-index:100000; overflow-y:auto; flex-direction:column; padding:12px; font-family:var(--font-body);">
+    <div class="ame-wizard-card">
+      
+      <!-- PASO 0: BIENVENIDA -->
+      <div id="wiz-step-0" class="flex-col align-center" style="gap:12px;">
+        <div class="ame-step0-flank-wrapper flex align-center justify-between" style="width:100%; gap:8px;">
+          <img src="frame_left.png" class="ame-wiz-flank-totem" alt="">
+          <div class="flex-col align-center flex-1" style="text-align:center;">
+            <img src="logo_inicio.png" alt="La Marca del Este" class="ame-logo-inicio">
+            <div class="ame-title-header-decor mt-2" style="width:100%;">CREACIÓN DE AVENTURERO</div>
+            <p style="text-align:center; font-style:italic; margin:8px 0 12px 0; font-size:0.88rem; line-height:1.35;">Bienvenido a las tierras de La Marca.<br>¿Cómo deseas forjar a tu aventurero?</p>
+            <div class="flex-col gap-8" style="width:100%; max-width:260px;">
+              <button type="button" class="wiz-btn-choice wiz-btn-dark" onclick="startGuided()">
+                <span>MODO GUIADO</span>
+                <span style="font-size:0.75rem; font-family:var(--font-body); font-weight:normal; text-transform:none; opacity:0.85;">(Paso a paso)</span>
+              </button>
+              <button type="button" class="wiz-btn-choice wiz-btn-light" onclick="startDirect()">
+                <span>MODO DIRECTO</span>
+                <span style="font-size:0.75rem; font-family:var(--font-body); font-weight:normal; text-transform:none; opacity:0.85;">(Hoja editable)</span>
+              </button>
+            </div>
+          </div>
+          <img src="frame_right.png" class="ame-wiz-flank-totem" alt="">
+        </div>
+      </div>
+
+      <!-- PASO 1: CARACTERÍSTICAS -->
+      <div id="wiz-step-1" class="flex-col" style="display:none; gap:10px;">
+        <div class="flex justify-between align-center" style="width:100%; border-bottom:1.5px solid #000; padding-bottom:4px;">
+          <button type="button" class="btn-action clickable touch-target-btn" style="background:#fff; color:#000; border:1.5px solid #000; font-size:0.8rem; padding:2px 8px;" onclick="goWizStep(0)">← Volver</button>
+          <img src="logo_inicio.png" alt="La Marca del Este" class="ame-logo-inicio" style="max-width:140px; margin:0;">
+          <span style="width:50px;"></span>
+        </div>
+        <h2 class="wiz-title" style="text-align:center;">CARACTERÍSTICAS</h2>
+        <div class="flex justify-between align-center mb-4">
+          <span class="italic" style="font-size:0.82rem;">Tira 3d6 (Obligatorio > 5 por regla AME):</span>
+          <button type="button" class="btn-action clickable" style="font-size:0.85rem;" onclick="randomizeWizStats()">TIRAR 3d6</button>
+        </div>
+        
+        <div class="ame-stats-pillar">
+          <!-- FUE -->
+          <div class="ame-stat-row">
+            <div class="ame-stat-box">
+              <input type="number" id="wiz-stat-fue" value="10" min="6" max="19" oninput="updateWizMods()">
+            </div>
+            <div class="ame-stat-data">
+              <div class="ame-stat-name-line">
+                <span class="ame-stat-abbr">FUE</span>
+                <span class="ame-stat-full">Fuerza</span>
+                <span class="ame-stat-mod-underline mod-badge-zero" id="wiz-mod-fue">MOD. +0</span>
+              </div>
+              <div class="ame-stat-desc-official">Al impacto CaC, daño y forzar puertas</div>
+            </div>
+          </div>
+
+          <!-- DES -->
+          <div class="ame-stat-row">
+            <div class="ame-stat-box">
+              <input type="number" id="wiz-stat-des" value="10" min="6" max="19" oninput="updateWizMods()">
+            </div>
+            <div class="ame-stat-data">
+              <div class="ame-stat-name-line">
+                <span class="ame-stat-abbr">DES</span>
+                <span class="ame-stat-full">Destreza</span>
+                <span class="ame-stat-mod-underline mod-badge-zero" id="wiz-mod-des">MOD. +0</span>
+              </div>
+              <div class="ame-stat-desc-official">Al impacto con proyectiles y la CA</div>
+            </div>
+          </div>
+
+          <!-- CON -->
+          <div class="ame-stat-row">
+            <div class="ame-stat-box">
+              <input type="number" id="wiz-stat-con" value="10" min="6" max="19" oninput="updateWizMods()">
+            </div>
+            <div class="ame-stat-data">
+              <div class="ame-stat-name-line">
+                <span class="ame-stat-abbr">CON</span>
+                <span class="ame-stat-full">Constitución</span>
+                <span class="ame-stat-mod-underline mod-badge-zero" id="wiz-mod-con">MOD. +0</span>
+              </div>
+              <div class="ame-stat-desc-official">A los Puntos de Golpe</div>
+            </div>
+          </div>
+
+          <!-- INT -->
+          <div class="ame-stat-row">
+            <div class="ame-stat-box">
+              <input type="number" id="wiz-stat-int" value="10" min="6" max="19" oninput="updateWizMods()">
+            </div>
+            <div class="ame-stat-data">
+              <div class="ame-stat-name-line">
+                <span class="ame-stat-abbr">INT</span>
+                <span class="ame-stat-full">Inteligencia</span>
+                <span class="ame-stat-mod-underline mod-badge-zero" id="wiz-mod-int">MOD. +0</span>
+              </div>
+              <div class="ame-stat-desc-official">A leer y escribir idiomas</div>
+            </div>
+          </div>
+
+          <!-- SAB -->
+          <div class="ame-stat-row">
+            <div class="ame-stat-box">
+              <input type="number" id="wiz-stat-sab" value="10" min="6" max="19" oninput="updateWizMods()">
+            </div>
+            <div class="ame-stat-data">
+              <div class="ame-stat-name-line">
+                <span class="ame-stat-abbr">SAB</span>
+                <span class="ame-stat-full">Sabiduría</span>
+                <span class="ame-stat-mod-underline mod-badge-zero" id="wiz-mod-sab">MOD. +0</span>
+              </div>
+              <div class="ame-stat-desc-official">A las TS contra ataques mágicos</div>
+            </div>
+          </div>
+
+          <!-- CAR -->
+          <div class="ame-stat-row">
+            <div class="ame-stat-box">
+              <input type="number" id="wiz-stat-car" value="10" min="6" max="19" oninput="updateWizMods()">
+            </div>
+            <div class="ame-stat-data">
+              <div class="ame-stat-name-line">
+                <span class="ame-stat-abbr">CAR</span>
+                <span class="ame-stat-full">Carisma</span>
+                <span class="ame-stat-mod-underline mod-badge-zero" id="wiz-mod-car">MOD. +0</span>
+              </div>
+              <div class="ame-stat-desc-official">A la reacción y seguidores</div>
+            </div>
+          </div>
+        </div>
+
+        <button type="button" class="btn-rest mt-4" style="padding:12px; font-size:1.05rem; justify-content:center;" onclick="acceptWizStats()">CONTINUAR</button>
+      </div>
+
+      <!-- PASO 2: CLASE Y ALINEAMIENTO -->
+      <div id="wiz-step-2" class="flex-col" style="display:none; gap:10px;">
+        <div class="flex justify-between align-center" style="width:100%; border-bottom:1.5px solid #000; padding-bottom:4px;">
+          <button type="button" class="btn-action clickable touch-target-btn" style="background:#fff; color:#000; border:1.5px solid #000; font-size:0.8rem; padding:2px 8px;" onclick="goWizStep(1)">← Volver</button>
+          <img src="logo_inicio.png" alt="La Marca del Este" class="ame-logo-inicio" style="max-width:140px; margin:0;">
+          <span style="width:50px;"></span>
+        </div>
+        <h2 class="wiz-title" style="text-align:center;">CLASE Y ALINEAMIENTO</h2>
+        <p class="italic text-center" style="margin:0 0 6px 0;">Elige tu clase de aventurero y alineamiento:</p>
+        <div class="flex-col gap-4 mb-4">
+          <span style="font-size:0.8rem; font-weight:bold; font-family:var(--font-heading);">CLASE DE AVENTURERO:</span>
+          <select id="wiz-class" class="ame-select-box" style="height:38px;"></select>
+        </div>
+        <div class="flex-col gap-4 mb-4">
+          <span style="font-size:0.8rem; font-weight:bold; font-family:var(--font-heading);">ALINEAMIENTO:</span>
+          <select id="wiz-align" class="ame-select-box" style="height:38px;" onchange="updateWizClassOptions()">
+            <option value="Legal">Legal</option>
+            <option value="Neutral" selected>Neutral</option>
+            <option value="Caótico">Caótico</option>
+          </select>
+        </div>
+        <button type="button" class="btn-rest mt-4" style="padding:12px; font-size:1.05rem; justify-content:center;" onclick="acceptWizClass()">CONTINUAR</button>
+      </div>
+
+      <!-- PASO 3: PUNTOS DE GOLPE -->
+      <div id="wiz-step-3" class="flex-col" style="display:none; gap:10px;">
+        <div class="flex justify-between align-center" style="width:100%; border-bottom:1.5px solid #000; padding-bottom:4px;">
+          <button type="button" class="btn-action clickable touch-target-btn" style="background:#fff; color:#000; border:1.5px solid #000; font-size:0.8rem; padding:2px 8px;" onclick="goWizStep(2)">← Volver</button>
+          <img src="logo_inicio.png" alt="La Marca del Este" class="ame-logo-inicio" style="max-width:140px; margin:0;">
+          <span style="width:50px;"></span>
+        </div>
+        <h2 class="wiz-title" style="text-align:center;">PUNTOS DE GOLPE</h2>
+        <p class="italic text-center" id="wiz-hp-info" style="margin:0 0 5px 0; font-size:0.82rem;"></p>
+        
+        <div class="flex-col align-center gap-6 mt-2 mb-4 ame-hp-dashed-container" style="padding:14px; width:100%;">
+          <div class="ame-hp-title-top">TIRADA DE DADO DE GOLPE</div>
+          
+          <div class="flex align-center justify-center gap-6 flex-wrap" style="width:100%; margin-bottom:8px;">
+            <button type="button" id="wiz-hp-die-chip" class="clickable btn-action" onclick="rollWizHP()" style="padding:8px 14px; font-size:0.95rem; font-family:var(--font-heading); background:#000; color:#fff; display:flex; align-items:center; gap:4px; border-radius:2px; min-height:40px;">
+              <span id="wiz-hp-die-label">TIRAR 1d8</span>
+            </button>
+            <span style="font-size:1.3rem; font-weight:bold; font-family:var(--font-heading);">+</span>
+            <span id="wiz-chip-con" class="trait-badge mod-badge-zero" style="margin:0; font-size:0.95rem; padding:8px 12px; border-radius:2px; border:1px solid #000; min-height:40px; display:inline-flex; align-items:center;">CON: +0</span>
+          </div>
+
+          <div class="ame-hp-dashed-box" style="max-width:140px; height:54px;">
+            <input type="number" id="wiz-hp-val" readonly placeholder="0" class="ame-hp-input-main" style="font-size:2.2rem !important; width:100% !important;">
+          </div>
+          <span style="font-size:0.75rem; font-weight:bold; font-family:var(--font-heading); text-transform:uppercase; margin-top:4px;">Puntos de Golpe Máximos Iniciales</span>
+
+          <div class="flex align-center justify-center gap-4 mt-3 flex-wrap" style="border-top:1px dashed #ccc; padding-top:8px; width:100%;">
+             <span style="font-size:0.8rem; font-style:italic;">O introduce el dado:</span>
+             <input type="number" id="wiz-hp-die" min="1" max="10" placeholder="—" oninput="calcWizHPTotal()" style="border:1.5px solid black; text-align:center; font-size:1.1rem; font-weight:bold; width:50px; height:34px; background:#fff;">
+          </div>
+        </div>
+
+        <button type="button" class="btn-rest mt-2" style="padding:12px; font-size:1.05rem; justify-content:center;" onclick="acceptWizHP()">CONTINUAR</button>
+      </div>
+
+      <!-- PASO 4: ORO INICIAL -->
+      <div id="wiz-step-4" class="flex-col" style="display:none; gap:10px;">
+        <div class="flex justify-between align-center" style="width:100%; border-bottom:1.5px solid #000; padding-bottom:4px;">
+          <button type="button" class="btn-action clickable touch-target-btn" style="background:#fff; color:#000; border:1.5px solid #000; font-size:0.8rem; padding:2px 8px;" onclick="goWizStep(3)">← Volver</button>
+          <img src="logo_inicio.png" alt="La Marca del Este" class="ame-logo-inicio" style="max-width:140px; margin:0;">
+          <span style="width:50px;"></span>
+        </div>
+        <h2 class="wiz-title" style="text-align:center;">ORO INICIAL</h2>
+        <p class="italic text-center" id="wiz-gold-desc" style="margin:0; font-size:0.85rem;">Tira para determinar tus monedas iniciales en oro (mo).</p>
+        <div class="flex gap-8 align-center mt-6 mb-6">
+           <button type="button" class="btn-action clickable" style="padding:12px 16px; font-size:1rem; min-height:44px;" onclick="rollWizGold()">TIRAR ORO</button>
+           <input type="number" id="wiz-gold-val" placeholder="mo" style="border:2px solid black; text-align:center; font-size:1.8rem; font-weight:bold; height:48px; flex:1;">
+        </div>
+        <button type="button" class="btn-rest" style="padding:12px; font-size:1.05rem; justify-content:center;" onclick="acceptWizGold()">CONTINUAR</button>
+      </div>
+
+      <!-- PASO 5: EQUIPO Y TIENDA EN KG -->
+      <div id="wiz-step-5" class="flex-col" style="display:none; gap:10px;">
+        <div class="flex justify-between align-center" style="width:100%; border-bottom:1.5px solid #000; padding-bottom:4px;">
+          <button type="button" class="btn-action clickable touch-target-btn" style="background:#fff; color:#000; border:1.5px solid #000; font-size:0.8rem; padding:2px 8px;" onclick="goWizStep(4)">← Volver</button>
+          <img src="logo_inicio.png" alt="La Marca del Este" class="ame-logo-inicio" style="max-width:140px; margin:0;">
+          <span style="width:50px;"></span>
+        </div>
+        <h2 class="wiz-title" style="text-align:center;">EQUIPO DE AVENTURA</h2>
+        <div class="flex justify-between align-center" style="background:#111; color:#fff; padding:8px 12px; border-radius:2px;">
+          <span style="font-family:var(--font-heading); font-size:1rem;">ORO DISPONIBLE:</span>
+          <span style="font-family:var(--font-heading); font-size:1.3rem; font-weight:bold;" id="wiz-gold-display">0 mo</span>
+        </div>
+        <div id="wiz-shop-container" style="max-height:300px; overflow-y:auto; border:1.5px solid #000; padding:4px; background:#fafafa;"></div>
+        <div class="mt-4 text-center">
+          <p class="italic" style="font-size:0.75rem; margin:0 0 8px 0;">(Podrás añadir o comprar más equipo directamente en la ficha)</p>
+          <button type="button" class="btn-rest" style="width:100%; background:#000; color:#fff; padding:12px; font-size:1.15rem; justify-content:center;" onclick="finishWizard()">¡A LA AVENTURA!</button>
+        </div>
+      </div>
+
+    </div>
+  </div>
+
+  <!-- CONTENEDOR FLANQUEANTE CON TÓTEMS (DESKTOP) -->
+  <div class="sheet-viewport-flanks">
+    
+    <aside class="flank-side flank-left" aria-hidden="true">
+      <img src="frame_left.png" alt="" class="flank-totem-img">
+    </aside>
+
+    <!-- FICHA PRINCIPAL -->
+    <main class="sheet" id="main-sheet" style="display:none;">
+      
+      <!-- ESTANDARTE LA MARCA DEL ESTE -->
+      <div class="banner-container text-center">
+        <img src="frame_banner.png" alt="La Marca del Este" class="ame-banner-header">
+      </div>
+      <div class="subtitle-logo" id="sheet-subtitle">HOJA DE PERSONAJE — GUERRERO</div>
+
+      <!-- AVISO ALARMANTE DE REQUISITOS DE CLASE NO CUMPLIDOS -->
+      <div id="sheet-class-warning" class="class-req-warning" style="display:none;"></div>
+
+      <!-- ENCABEZADO DE PERSONAJE -->
+      <div class="ame-header-section">
+        <div class="ame-header-row">
+          <div class="ame-line-field flex-3">
+            <label>Nombre</label>
+            <input type="text" id="char-name">
+          </div>
+          <div class="ame-line-field flex-3" style="min-width:140px;">
+            <label>Clase</label>
+            <select id="char-class" onchange="runAutoCalculations(true);">
+              <option value="guerrero" selected>Guerrero</option>
+              <option value="clerigo">Clérigo</option>
+              <option value="enano">Enano</option>
+              <option value="elfo">Elfo</option>
+              <option value="explorador">Explorador</option>
+              <option value="halfling">Halfling (Mediano)</option>
+              <option value="ladron">Ladrón</option>
+              <option value="mago">Mago</option>
+              <option value="paladin">Paladín</option>
+              <option value="asesino">Asesino</option>
+              <option value="barbaro">Bárbaro</option>
+              <option value="bardo">Bardo</option>
+              <option value="druida">Druida</option>
+              <option value="elfo_oscuro">Elfo Oscuro</option>
+              <option value="gnomo">Gnomo</option>
+              <option value="semielfo">Semielfo</option>
+              <option value="semiorco">Semiorco</option>
+            </select>
+          </div>
+          <div class="ame-line-field flex-1" style="position:relative; min-width:50px;">
+            <label>Nivel</label>
+            <select id="char-level" onchange="onLevelDropdownChange()" disabled style="width:100%; height:24px;"></select>
+            <div id="level-lock-overlay" onclick="checkLevelAccess()" style="position:absolute; top:0; left:0; right:0; bottom:0; cursor:pointer; z-index:10;"></div>
+          </div>
+          <div class="ame-line-field flex-2" style="min-width:60px;">
+            <label>PX</label>
+            <input type="number" id="char-xp-header" placeholder="0" onchange="syncXP(this.value)">
+          </div>
+        </div>
+
+        <div class="ame-header-row">
+          <div class="ame-line-field" style="flex: 1.1; min-width: 0;">
+            <label>Alineamiento</label>
+            <select id="char-align" onchange="onAlignmentChange()">
+              <option value="Legal">Legal</option>
+              <option value="Neutral" selected>Neutral</option>
+              <option value="Caótico">Caótico</option>
+            </select>
+          </div>
+          <div class="ame-line-field" style="flex: 0.9; min-width: 0;">
+            <label>Movimiento</label>
+            <input type="text" id="mov-exploration" value="30 m" readonly style="font-weight:bold; text-align:center;">
+          </div>
+          <div class="ame-line-field" style="flex: 1.8; min-width: 0;">
+            <label>Iniciativa / Sorpresa</label>
+            <div class="flex align-center gap-2" style="flex-wrap:nowrap; justify-content:flex-end;">
+              <button type="button" class="btn-action clickable touch-target-btn" style="padding:2px 4px; font-size:0.68rem; white-space:nowrap;" onclick="initRoll('initiative', null, 'Iniciativa')" title="Iniciativa (1d6)">1d6 Ini</button>
+              <button type="button" class="btn-action clickable touch-target-btn" style="padding:2px 4px; font-size:0.68rem; background:#333; white-space:nowrap;" onclick="initRoll('surprise', null, 'Sorpresa')" title="Sorpresa (1d6)">1d6 Sorp</button>
+              <label style="font-size:0.68rem; display:flex; align-items:center; gap:1px; font-weight:bold; cursor:pointer; white-space:nowrap;"><input type="checkbox" id="init-dex-mod" style="width:12px; height:12px;">+DES</label>
+            </div>
+          </div>
+        </div>
+
+        <div class="ame-header-row">
+          <div class="ame-line-field flex-2">
+            <label>Título</label>
+            <input type="text" id="char-title">
+          </div>
+          <div class="ame-line-field flex-2">
+            <label>Raza</label>
+            <input type="text" id="char-race" value="Humano" readonly style="font-weight:bold;">
+          </div>
+        </div>
+      </div>
+
+      <!-- BLOQUE COMBATE SUPERIOR: ESCUDO CA Y PUNTOS DE GOLPE -->
+      <div class="ame-combat-top-badges ame-combat-2col">
+        
+        <!-- ESCUDO CA, CON ESCUDO, SWITCH CAA/CAD Y ARMADURA EQUIPADA -->
+        <div class="ame-shield-ca-container">
+          <div class="ame-shield-top-row">
+            <!-- LADO IZQUIERDO: ESCUDO + LETRAS CA DEBAJO -->
+            <div class="ame-shield-col-left">
+              <div class="ame-shield-dashed-box">
+                <input type="number" id="combat-ac" value="9" readonly class="ame-shield-input">
+              </div>
+              <span class="ame-shield-label">CA</span>
+            </div>
+
+            <!-- LADO DERECHO: CON ESCUDO Y SWITCH CAA/CAD -->
+            <div class="ame-shield-right-col">
+              <div class="ame-shield-shield-box">
+                <span class="ame-shield-box-title">CON ESCUDO</span>
+                <label class="flex align-center justify-center gap-2 mt-1" style="cursor:pointer; min-height:22px;">
+                  <input type="checkbox" id="check-shield" onchange="calculateArmorClass()" style="width:15px; height:15px;">
+                  <span id="label-shield-bonus" style="font-size:0.9rem; font-weight:bold;">-1</span>
+                </label>
+              </div>
+
+              <!-- SWITCH INTERACTIVO CAA / CAD -->
+              <div class="ame-ca-switch-box mt-1">
+                <span class="ame-ca-switch-lbl active" id="lbl-cad">CAD</span>
+                <label class="magic-switch" title="Activar para CAA (Ascendente) / Desactivar para CAD (Descendente)">
+                  <input type="checkbox" id="ca-switch-asc" onchange="onCASwitchToggle(this)">
+                  <span class="magic-slider"></span>
+                </label>
+                <span class="ame-ca-switch-lbl" id="lbl-caa">CAA</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- FILA INFERIOR: ARMADURA EQUIPADA -->
+          <div class="ame-equipped-armor-container mt-2">
+            <span class="ame-equipped-armor-title">ARMADURA EQUIPADA:</span>
+            <select id="select-armor" onchange="calculateArmorClass()" class="ame-armor-select-full">
+              <option value="none">Sin armadura (CA 9 [10])</option>
+            </select>
+          </div>
+
+          <input type="hidden" id="combat-ac-unarmored" value="9">
+          <input type="hidden" id="ac-system" value="desc">
+          <input type="hidden" id="initial-hp-rolled" value="false">
+          <input type="hidden" id="mod-con-hp" value="+0">
+          <input type="hidden" id="mod-dex-ac" value="+0">
+        </div>
+
+        <!-- PUNTOS DE GOLPE DASHED -->
+        <div class="ame-hp-dashed-container">
+          <div class="ame-hp-title-top">PUNTOS DE GOLPE</div>
+          <div class="ame-hp-dashed-box">
+            <input type="number" id="hp-current" value="0" min="-3" oninput="validateHP()" class="ame-hp-input-main" title="Puntos de Golpe Actuales">
+            <span class="ame-hp-slash">/</span>
+            <input type="number" id="hp-max" value="0" min="1" oninput="validateHP(true)" class="ame-hp-input-max" title="Puntos de Golpe Máximos">
+          </div>
+          
+          <!-- BOTONES DE MODIFICACIÓN DE PG -->
+          <div class="ame-hp-footer-line">
+            <button type="button" class="hp-btn touch-target-btn" onclick="alterHP(-5)">-5</button>
+            <button type="button" class="hp-btn touch-target-btn" onclick="alterHP(-1)">-1</button>
+            <button type="button" class="hp-btn touch-target-btn" onclick="alterHP(1)">+1</button>
+            <button type="button" class="hp-btn touch-target-btn" onclick="alterHP(5)">+5</button>
+            <button type="button" class="hp-btn clickable touch-target-btn" onclick="healFull()">MAX</button>
+            <button type="button" id="btn-roll-hp" class="hp-btn clickable touch-target-btn" onclick="rollHP()">DG</button>
+          </div>
+
+          <!-- BOTONES DE DESCANSO CORTO Y LARGO -->
+          <div class="ame-hp-rests-row">
+            <button type="button" class="hp-btn touch-target-btn" onclick="applyShortRest()">DESC. 10 MIN</button>
+            <button type="button" class="hp-btn touch-target-btn" style="background:#111; color:#fff;" onclick="applyLongRest()">REPOSO 8H</button>
+          </div>
+
+          <span id="desc-con-hd" style="display:none;">1d8</span>
+        </div>
+
+      </div>
+
+      <!-- ================= PÁGINA 1 ================= -->
+      <div class="print-page-1-grid">
+        
+        <!-- COLUMNA IZQUIERDA: CARACTERÍSTICAS -->
+        <div class="print-col-left">
+          
+          <div class="stats-header-row">
+            <h2 class="ame-section-title" style="margin:0;">CARACTERÍSTICAS</h2>
+            <div id="stats-action-container">
+              <button type="button" id="btn-auto-3d6" class="btn-action clickable touch-target-btn" style="padding:3px 8px;" onclick="randomizeStats()">3d6</button>
+              <button type="button" id="btn-accept-stats" class="btn-action clickable touch-target-btn" style="padding:3px 8px; background:#000; color:#fff;" onclick="acceptStats()">FIJAR</button>
+            </div>
+            <input type="hidden" id="stats-fixed" value="false">
+          </div>
+
+          <div class="ame-stats-pillar">
+            <!-- FUE -->
+            <div class="ame-stat-row">
+              <div class="ame-stat-box clickable touch-target-btn" onclick="onStatBoxClick('stat-fue', 'Fuerza')">
+                <input type="number" id="stat-fue" value="10" min="6" max="19" oninput="runAutoCalculations(false)">
+              </div>
+              <div class="ame-stat-data">
+                <div class="ame-stat-name-line">
+                  <span class="ame-stat-abbr clickable" onclick="onStatHeaderClick('stat-fue', 'Fuerza')">FUE</span>
+                  <span class="ame-stat-full clickable" onclick="onStatHeaderClick('stat-fue', 'Fuerza')">Fuerza</span>
+                  <span class="ame-stat-mod-underline mod-badge-zero clickable" id="desc-fue-mod" onclick="onStatHeaderClick('stat-fue', 'Fuerza')">MOD. +0</span>
+                </div>
+                <div class="ame-stat-desc-official" id="desc-fue">Al impacto CaC, daño y forzar puertas</div>
+              </div>
+            </div>
+
+            <!-- DES -->
+            <div class="ame-stat-row">
+              <div class="ame-stat-box clickable touch-target-btn" onclick="onStatBoxClick('stat-des', 'Destreza')">
+                <input type="number" id="stat-des" value="10" min="6" max="19" oninput="runAutoCalculations(false)">
+              </div>
+              <div class="ame-stat-data">
+                <div class="ame-stat-name-line">
+                  <span class="ame-stat-abbr clickable" onclick="onStatHeaderClick('stat-des', 'Destreza')">DES</span>
+                  <span class="ame-stat-full clickable" onclick="onStatHeaderClick('stat-des', 'Destreza')">Destreza</span>
+                  <span class="ame-stat-mod-underline mod-badge-zero clickable" id="desc-des-mod" onclick="onStatHeaderClick('stat-des', 'Destreza')">MOD. +0</span>
+                </div>
+                <div class="ame-stat-desc-official" id="desc-des">Al impacto con proyectiles y la CA</div>
+              </div>
+            </div>
+
+            <!-- CON -->
+            <div class="ame-stat-row">
+              <div class="ame-stat-box clickable touch-target-btn" onclick="onStatBoxClick('stat-con', 'Constitución')">
+                <input type="number" id="stat-con" value="10" min="6" max="19" oninput="runAutoCalculations(false)">
+              </div>
+              <div class="ame-stat-data">
+                <div class="ame-stat-name-line">
+                  <span class="ame-stat-abbr clickable" onclick="onStatHeaderClick('stat-con', 'Constitución')">CON</span>
+                  <span class="ame-stat-full clickable" onclick="onStatHeaderClick('stat-con', 'Constitución')">Constitución</span>
+                  <span class="ame-stat-mod-underline mod-badge-zero clickable" id="desc-con-mod" onclick="onStatHeaderClick('stat-con', 'Constitución')">MOD. +0</span>
+                </div>
+                <div class="ame-stat-desc-official" id="desc-con">A los Puntos de Golpe</div>
+              </div>
+            </div>
+
+            <!-- INT -->
+            <div class="ame-stat-row">
+              <div class="ame-stat-box clickable touch-target-btn" onclick="onStatBoxClick('stat-int', 'Inteligencia')">
+                <input type="number" id="stat-int" value="10" min="6" max="19" oninput="runAutoCalculations(false)">
+              </div>
+              <div class="ame-stat-data">
+                <div class="ame-stat-name-line">
+                  <span class="ame-stat-abbr clickable" onclick="onStatHeaderClick('stat-int', 'Inteligencia')">INT</span>
+                  <span class="ame-stat-full clickable" onclick="onStatHeaderClick('stat-int', 'Inteligencia')">Inteligencia</span>
+                  <span class="ame-stat-mod-underline mod-badge-zero clickable" id="desc-int-mod" onclick="onStatHeaderClick('stat-int', 'Inteligencia')">MOD. +0</span>
+                </div>
+                <div class="ame-stat-desc-official" id="desc-int">A leer y escribir idiomas</div>
+              </div>
+            </div>
+
+            <!-- SAB -->
+            <div class="ame-stat-row">
+              <div class="ame-stat-box clickable touch-target-btn" onclick="onStatBoxClick('stat-sab', 'Sabiduría')">
+                <input type="number" id="stat-sab" value="10" min="6" max="19" oninput="runAutoCalculations(false)">
+              </div>
+              <div class="ame-stat-data">
+                <div class="ame-stat-name-line">
+                  <span class="ame-stat-abbr clickable" onclick="onStatHeaderClick('stat-sab', 'Sabiduría')">SAB</span>
+                  <span class="ame-stat-full clickable" onclick="onStatHeaderClick('stat-sab', 'Sabiduría')">Sabiduría</span>
+                  <span class="ame-stat-mod-underline mod-badge-zero clickable" id="desc-sab-mod" onclick="onStatHeaderClick('stat-sab', 'Sabiduría')">MOD. +0</span>
+                </div>
+                <div class="ame-stat-desc-official" id="desc-wis">A las TS contra ataques mágicos</div>
+              </div>
+            </div>
+
+            <!-- CAR -->
+            <div class="ame-stat-row">
+              <div class="ame-stat-box clickable touch-target-btn" onclick="onStatBoxClick('stat-car', 'Carisma')">
+                <input type="number" id="stat-car" value="10" min="6" max="19" oninput="runAutoCalculations(false)">
+              </div>
+              <div class="ame-stat-data">
+                <div class="ame-stat-name-line">
+                  <span class="ame-stat-abbr clickable" onclick="onStatHeaderClick('stat-car', 'Carisma')">CAR</span>
+                  <span class="ame-stat-full clickable" onclick="onStatHeaderClick('stat-car', 'Carisma')">Carisma</span>
+                  <span class="ame-stat-mod-underline mod-badge-zero clickable" id="desc-car-mod" onclick="onStatHeaderClick('stat-car', 'Carisma')">MOD. +0</span>
+                </div>
+                <div class="ame-stat-desc-official">A la reacción y seguidores</div>
+              </div>
+            </div>
+          </div>
+
+        </div>
+
+        <!-- COLUMNA DERECHA: SALVACIONES -->
+        <div class="print-col-right">
+          <div class="flex justify-between align-center mb-3">
+            <h2 class="ame-section-title" style="margin:0;">TIRADAS DE SALVACIÓN</h2>
+          </div>
+
+          <div class="ame-saves-wrapper">
+            <div class="ame-saves-black-ribbon">
+              <div class="ame-circle-box clickable touch-target-btn" onclick="initRoll('save', 'save-m', 'Salvación Veneno o Muerte')">
+                <input type="number" id="save-m" value="12" readonly>
+              </div>
+              <div class="ame-circle-box clickable touch-target-btn" onclick="initRoll('save', 'save-v', 'Salvación Varitas Mágicas y Cetros', true)">
+                <input type="number" id="save-v" value="13" readonly>
+              </div>
+              <div class="ame-circle-box clickable touch-target-btn" onclick="initRoll('save', 'save-p', 'Salvación Petrificación o Parálisis')">
+                <input type="number" id="save-p" value="14" readonly>
+              </div>
+              <div class="ame-circle-box clickable touch-target-btn" onclick="initRoll('save', 'save-a', 'Salvación Armas de Aliento')">
+                <input type="number" id="save-a" value="15" readonly>
+              </div>
+              <div class="ame-circle-box clickable touch-target-btn" onclick="initRoll('save', 'save-h', 'Salvación Conjuros y Armas Mágicas', true)">
+                <input type="number" id="save-h" value="16" readonly>
+              </div>
+            </div>
+
+            <div class="ame-saves-labels">
+              <div class="ame-save-label-row clickable" onclick="initRoll('save', 'save-m', 'Salvación Veneno o Muerte')">
+                VENENO O MUERTE
+              </div>
+              <div class="ame-save-label-row clickable" onclick="initRoll('save', 'save-v', 'Salvación Varitas Mágicas y Cetros', true)">
+                VARITAS MÁGICAS Y CETROS
+              </div>
+              <div class="ame-save-label-row clickable" onclick="initRoll('save', 'save-p', 'Salvación Petrificación o Parálisis')">
+                PETRIFICACIÓN O PARÁLISIS
+              </div>
+              <div class="ame-save-label-row clickable" onclick="initRoll('save', 'save-a', 'Salvación Armas de Aliento')">
+                ARMAS DE ALIENTO
+              </div>
+              <div class="ame-save-label-row clickable" onclick="initRoll('save', 'save-h', 'Salvación Conjuros y Armas Mágicas', true)">
+                CONJUROS Y ARMAS MÁGICAS
+              </div>
+            </div>
+          </div>
+
+          <div class="flex justify-between align-center mt-2 px-1" style="font-size:0.75rem; border-top:1px dashed #ccc; padding-top:4px;">
+            <span class="italic" style="color:#333;">Mod. SAB (Magia):</span>
+            <input type="text" id="mod-wis-save" readonly style="width:40px; text-align:center; font-weight:bold; color:#000;">
+          </div>
+        </div>
+
+      </div>
+
+      <!-- ARMAS Y COMBATE -->
+      <div class="ame-weapons-combat-section mt-4">
+        <div class="flex justify-between align-center mb-2">
+          <h2 class="ame-section-title" style="margin:0;">ARMAS</h2>
+          <span style="font-family:var(--font-heading); font-size:0.85rem; font-weight:bold;">BA: <input type="text" id="attack-ba" readonly style="width:34px; text-align:center; font-weight:bold; border-bottom:1.5px solid #000;"></span>
+        </div>
+
+        <div class="ame-weapon-line-header">
+          <span style="flex:2.2;">Arma</span>
+          <span style="width:70px; text-align:center;">Ataque</span>
+          <span style="width:65px; text-align:center;">Daño</span>
+          <span style="flex:1.8; text-align:center;">Alcance C/M/L</span>
+        </div>
+
+        <!-- CUERPO A CUERPO -->
+        <div class="ame-weapon-line-row">
+          <div class="flex-col" style="flex:2.2;">
+            <select id="melee-weapon-select" class="ame-weapon-dropdown" style="height:32px;">
+              <option value="desarmado">Desarmado (1)</option>
+            </select>
+          </div>
+          <div style="width:70px; text-align:center;">
+            <input type="text" id="attack-melee" readonly class="clickable ame-weapon-atk-box touch-target-btn" onclick="initRoll('attack', 'melee', 'Ataque Cuerpo a Cuerpo')">
+          </div>
+          <div style="width:65px; text-align:center;">
+            <input type="text" id="melee-dmg-display" value="1" readonly class="ame-weapon-field-static">
+          </div>
+          <div style="flex:1.8; text-align:center; display:flex; align-items:center; justify-content:center;">
+            <button type="button" class="stat-mod-chip chip-blue clickable touch-target-btn" style="font-size:0.75rem; padding:2px 6px; margin:0;" onclick="openTacticalManeuversModal()" title="Consultar Maniobras Tácticas C.a.C.">C.a.C. ℹ</button>
+          </div>
+        </div>
+
+        <!-- PROYECTILES / DISTANCIA -->
+        <div class="ame-weapon-line-row">
+          <div class="flex-col" style="flex:2.2;">
+            <select id="missile-weapon-select" class="ame-weapon-dropdown" style="height:32px;">
+              <option value="none">Sin armas a distancia (0)</option>
+            </select>
+          </div>
+          <div style="width:70px; text-align:center;">
+            <input type="text" id="attack-missile" readonly class="clickable ame-weapon-atk-box touch-target-btn" onclick="initRoll('attack', 'missile', 'Ataque a Distancia')">
+          </div>
+          <div style="width:65px; text-align:center;">
+            <input type="text" id="missile-dmg-display" value="—" readonly class="ame-weapon-field-static">
+          </div>
+          <div style="flex:1.8; text-align:center;">
+            <input type="text" id="missile-range-display" value="—" readonly class="ame-weapon-field-static">
+          </div>
+        </div>
+
+        <!-- EFECTOS TEMPORALES -->
+        <div id="active-effects-container" class="mt-3" style="background:#fafafa; border:1.5px solid var(--border-color); padding:6px 8px; border-radius:2px;">
+          <div class="flex justify-between align-center mb-1">
+            <span style="font-family:var(--font-heading); font-weight:bold; font-size:0.8rem;">EFECTOS Y BENDICIONES:</span>
+            <button type="button" class="btn-action clickable touch-target-btn" style="padding:3px 8px; font-size:0.75rem;" onclick="openAddEffectModal()">+ AÑADIR</button>
+          </div>
+          <div id="active-effects-list" class="flex flex-wrap gap-2">
+            <span id="no-effects-msg" style="font-size:0.75rem; font-style:italic; color:#666;">Ningún efecto activo</span>
+          </div>
+        </div>
+
+        <div id="thrown-recovery-banner" style="display:none; background:var(--c-yellow-bg); border:1.5px solid var(--c-yellow-border); color:var(--c-yellow-text); padding:6px; margin-top:5px; border-radius:2px;" class="flex-col gap-2">
+          <div class="flex justify-between align-center" style="border-bottom:1px solid #e0d090; padding-bottom:3px;">
+            <span style="font-family:var(--font-heading); font-weight:bold; font-size:0.75rem;">ARMAS EN EL SUELO</span>
+          </div>
+          <div id="thrown-items-list" class="flex flex-col gap-2"></div>
+          <div class="flex justify-between gap-4 mt-2" style="border-top:1px solid #e0d090; padding-top:4px;">
+            <button type="button" class="btn-action clickable touch-target-btn" style="background:#856404; color:#fff; flex:1; justify-content:center;" onclick="recoverAllThrownWeapons()">RECOGER TODO</button>
+            <button type="button" class="btn-action clickable btn-danger touch-target-btn" style="flex:1; justify-content:center;" onclick="discardAllThrownWeapons()">DESCARTAR TODO</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- MATRIZ DE IMPACTO (GAC0) -->
+      <div class="ame-matrix-section mt-3">
+        <div class="flex justify-between align-center mb-1">
+          <span class="ame-matrix-title">PARA GOLPEAR CA</span>
+          <span style="font-family:var(--font-heading); font-size:0.85rem; font-weight:bold;">GAC0: <input type="number" id="combat-gac0" readonly style="width:34px; border-bottom:1.5px solid #000; text-align:center; font-weight:bold;"></span>
+        </div>
+        
+        <div class="combat-matrix-header-row">
+          <div class="matrix-h-cell">9</div>
+          <div class="matrix-h-cell">8</div>
+          <div class="matrix-h-cell">7</div>
+          <div class="matrix-h-cell">6</div>
+          <div class="matrix-h-cell">5</div>
+          <div class="matrix-h-cell">4</div>
+          <div class="matrix-h-cell">3</div>
+          <div class="matrix-h-cell">2</div>
+          <div class="matrix-h-cell">1</div>
+          <div class="matrix-h-cell">0</div>
+        </div>
+        <div class="combat-matrix-values-row">
+          <div class="matrix-v-cell"><input type="text" id="matrix-9" readonly></div>
+          <div class="matrix-v-cell"><input type="text" id="matrix-8" readonly></div>
+          <div class="matrix-v-cell"><input type="text" id="matrix-7" readonly></div>
+          <div class="matrix-v-cell"><input type="text" id="matrix-6" readonly></div>
+          <div class="matrix-v-cell"><input type="text" id="matrix-5" readonly></div>
+          <div class="matrix-v-cell"><input type="text" id="matrix-4" readonly></div>
+          <div class="matrix-v-cell"><input type="text" id="matrix-3" readonly></div>
+          <div class="matrix-v-cell"><input type="text" id="matrix-2" readonly></div>
+          <div class="matrix-v-cell"><input type="text" id="matrix-1" readonly></div>
+          <div class="matrix-v-cell"><input type="text" id="matrix-0" readonly></div>
+        </div>
+      </div>
+
+      <!-- IDIOMAS Y RASGOS -->
+      <div class="traits-lang-grid mt-4">
+        <div class="lang-box">
+          <div class="flex justify-between align-center mb-1">
+            <h2 style="margin:0; font-size:0.95rem;">Idiomas:</h2>
+          </div>
+          <div class="flex flex-col gap-2" style="flex:1;">
+            <span id="lang-literacy-badge" class="stat-mod-chip chip-zero" style="margin:0; font-size:0.72rem; align-self:flex-start;">INSTRUÍDO</span>
+            <textarea id="char-languages" class="notes-area" style="min-height:46px; font-size:0.85rem; flex:1;" readonly placeholder="Común..." oninput="autoSave()"></textarea>
+          </div>
+        </div>
+
+        <div class="traits-box">
+          <h2 style="margin:0 0 2px 0; font-size:0.95rem;">Rasgos de Clase</h2>
+          <div id="trait-guerrero" class="trait-section"><div class="trait-card"><span class="trait-badge">ARMAS/ARMADURAS</span><div style="font-size:0.78rem;">Todas. A nivel 5 gana 2º ataque por asalto (3º a nv 15, 4º a nv 20).</div></div></div>
+          <div id="trait-clerigo" class="trait-section" style="display:none;"><div class="trait-card"><span class="trait-badge">ARMAS/ARMADURAS</span><div style="font-size:0.78rem;">Todas las armaduras. Armas contundentes. Expulsa muertos vivientes.</div></div></div>
+          <div id="trait-enano" class="trait-section" style="display:none;"><div class="trait-card"><span class="trait-badge">ENANO</span><div style="font-size:0.78rem;">Infravisión 20m. Detecta trampas/construcciones 1-2 en 1d6. Comunicación básica subterránea.</div></div></div>
+          <div id="trait-elfo" class="trait-section" style="display:none;"><div class="trait-card"><span class="trait-badge">ELFO</span><div style="font-size:0.78rem;">Infravisión 20m. Inmune a parálisis. Puertas secretas 1-2 en 1d6. Magia y combate.</div></div></div>
+          <div id="trait-explorador" class="trait-section" style="display:none;"><div class="trait-card"><span class="trait-badge">EXPLORADOR</span><div style="font-size:0.78rem;">+1 daño/nivel vs goblinoides/gigantes. Rastrear 1-5 en 1d6. Sorprende 1-3 en 1d6. Animal de compañía N8.</div></div></div>
+          <div id="trait-halfling" class="trait-section" style="display:none;"><div class="trait-card"><span class="trait-badge">HALFLING</span><div style="font-size:0.78rem;">Camuflaje 1-4 en 1d6. +1 proyectiles. +2 CA vs criaturas grandes. +1 Iniciativa.</div></div></div>
+          <div id="trait-ladron" class="trait-section" style="display:none;"><div class="trait-card"><span class="trait-badge">LADRÓN</span><div style="font-size:0.78rem;">Armadura de cuero. Apuñalar (+4 atq, x2 daño). Leer lenguajes N4 (80%), Pergaminos N10 (90%).</div></div></div>
+          <div id="trait-mago" class="trait-section" style="display:none;"><div class="trait-card"><span class="trait-badge">MAGO</span><div style="font-size:0.78rem;">Sin armadura/escudo. Dagas/bastones/ballesta ligera/arco corto. Grimorio de magia arcana.</div></div></div>
+          <div id="trait-paladin" class="trait-section" style="display:none;">
+            <div class="trait-card">
+              <span class="trait-badge">PALADÍN</span>
+              <div class="traits-action-grid mt-1 mb-1">
+                <button type="button" class="stat-mod-chip chip-blue clickable touch-target-btn" onclick="usePaladinHands()">Imposición Manos (2 PG/nv)</button>
+                <button type="button" class="stat-mod-chip chip-blue clickable touch-target-btn" onclick="usePaladinCureDisease()">Sanar Enfermedad (1/día/5nv)</button>
+                <button type="button" class="stat-mod-chip chip-blue clickable touch-target-btn" onclick="usePaladinDetectEvil()">Detectar Mal (20m)</button>
+              </div>
+              <div style="font-size:0.78rem;">Inmune a enfermedades (permanente). Aura de protección contra el mal 3m. +2 a todas las TS. Expulsa muertos (N3+). Conjuros clérigo (N9+).</div>
+            </div>
+          </div>
+          <div id="trait-asesino" class="trait-section" style="display:none;"><div class="trait-card"><span class="trait-badge">ASESINO</span><div style="font-size:0.78rem;">Apuñalar (x3 daño). Asesinato (50% ± 5% DG). Maestro del disfraz (95%). Venenos (+2 TS).</div></div></div>
+          <div id="trait-barbaro" class="trait-section" style="display:none;">
+            <div class="trait-card">
+              <span class="trait-badge">BÁRBARO</span>
+              <div class="traits-action-grid mt-1 mb-1">
+                <button type="button" class="stat-mod-chip chip-blue clickable touch-target-btn" onclick="useBarbarianRage()">Furia Desatada (1/día)</button>
+              </div>
+              <div style="font-size:0.78rem;">Escalar (ladrón +1 nv). Rastrear 1-4 en 1d6. +1 TS veneno. 2 ataques N8+.</div>
+            </div>
+          </div>
+          <div id="trait-bardo" class="trait-section" style="display:none;"><div class="trait-card"><span class="trait-badge">BARDO</span><div style="font-size:0.78rem;">Conocimiento de bardo. Encantar persona/monstruo. Usar pergaminos arcanos. Canto de combate.</div></div></div>
+          <div id="trait-druida" class="trait-section" style="display:none;">
+            <div class="trait-card">
+              <span class="trait-badge">DRUIDA</span>
+              <div class="traits-action-grid mt-1 mb-1">
+                <button type="button" class="stat-mod-chip chip-blue clickable touch-target-btn" onclick="useDruidShapechange()">Forma Animal (N7+)</button>
+              </div>
+              <div style="font-size:0.78rem;">Armaduras de cuero y escudo madera. +2 TS fuego/rayo. Identificar N3. Inmune a encantos naturales N8.</div>
+            </div>
+          </div>
+          <div id="trait-elfo_oscuro" class="trait-section" style="display:none;"><div class="trait-card"><span class="trait-badge">ELFO OSCURO</span><div style="font-size:0.78rem;">Infravisión 30m. Inmune a veneno. Resistencia a magia (d100). Sigilo y sombras. Magia arcana N1-3.</div></div></div>
+          <div id="trait-gnomo" class="trait-section" style="display:none;">
+            <div class="trait-card">
+              <span class="trait-badge">GNOMO</span>
+              <div class="traits-action-grid mt-1 mb-1">
+                <button type="button" class="stat-mod-chip chip-blue clickable touch-target-btn" onclick="useGnomeVentriloquism()">Ventriloquia (N5+)</button>
+                <button type="button" class="stat-mod-chip chip-blue clickable touch-target-btn" onclick="useGnomePhantasmalForce()">Fuerza Fantasmal (N10+)</button>
+              </div>
+              <div style="font-size:0.78rem;">Infravisión 30m. Detectar túneles 1-2 en 1d6. +2 CA vs grandes. Comunicación con mamíferos de madriguera.</div>
+            </div>
+          </div>
+          <div id="trait-semielfo" class="trait-section" style="display:none;">
+            <div class="trait-card">
+              <span class="trait-badge">SEMIELFO</span>
+              <div class="traits-action-grid mt-1 mb-1">
+                <button type="button" class="stat-mod-chip chip-blue clickable touch-target-btn" onclick="useSemielfCharm()">Hechizar Persona (%)</button>
+              </div>
+              <div style="font-size:0.78rem;">Arcos: +1 atq y daño (+DES). Infravisión 20m. Puertas 1-2 en 1d6. +4 TS parálisis. Sigilo y sombras.</div>
+            </div>
+          </div>
+          <div id="trait-semiorco" class="trait-section" style="display:none;">
+            <div class="trait-card">
+              <span class="trait-badge">SEMIORCO</span>
+              <div class="traits-action-grid mt-1 mb-1">
+                <button type="button" class="stat-mod-chip chip-blue clickable touch-target-btn" onclick="useSemiorcFury()">Furia Incontrolada (N5+)</button>
+              </div>
+              <div style="font-size:0.78rem;">Infravisión 20m. +1 ataque 1er asalto por temor. Ataque extra permanente N9+.</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- HABILIDADES DE AVENTURA OFICIALES AME -->
+      <div id="sec-general-skills" class="mt-4">
+        <h2 class="ame-section-title">Habilidades de Aventura (1d6)</h2>
+        <div class="grid" style="grid-template-columns: 1fr 1fr; gap:6px; display:grid;">
+          <div class="ame-skill-btn-box clickable touch-target-btn" onclick="initRoll('skill','skill-aa-val','Forzar Puerta')">
+            <div class="stat-box">FP</div>
+            <div class="input-with-label"><input type="number" id="skill-aa-val" value="2" readonly><span class="inner-label">-en-6</span></div>
+            <div class="stat-desc"><b>Forzar puerta</b></div>
+          </div>
+          <div class="ame-skill-btn-box clickable touch-target-btn" onclick="initRoll('skill','skill-es-val','Puerta Secreta')">
+            <div class="stat-box">PS</div>
+            <div class="input-with-label"><input type="number" id="skill-es-val" value="1" readonly><span class="inner-label">-en-6</span></div>
+            <div class="stat-desc"><b>Puerta secreta</b></div>
+          </div>
+          <div class="ame-skill-btn-box clickable touch-target-btn" onclick="initRoll('skill','skill-et-val','Trampas y Fosos')">
+            <div class="stat-box">TR</div>
+            <div class="input-with-label"><input type="number" id="skill-et-val" value="1" readonly><span class="inner-label">-en-6</span></div>
+            <div class="stat-desc"><b id="desc-et">Trampas y fosos</b></div>
+          </div>
+          <div class="ame-skill-btn-box clickable touch-target-btn" onclick="initRoll('skill','skill-ep-val','Escuchar Ruidos')">
+            <div class="stat-box">ER</div>
+            <div class="input-with-label"><input type="number" id="skill-ep-val" value="1" readonly><span class="inner-label">-en-6</span></div>
+            <div class="stat-desc"><b>Oír ruidos</b></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- HABILIDADES DE SUBTERFUGIO -->
+      <div id="sec-thief" style="display:none; margin-top:8px;">
+        <h2 class="ame-section-title" id="title-thief-skills">Habilidades de Subterfugio</h2>
+        <div class="grid" style="grid-template-columns: 1fr 1fr; gap:6px; display:grid;">
+          <div class="ame-skill-btn-box clickable touch-target-btn" id="skill-thief-ac-box" onclick="initRoll('thief','thief-ac','Abrir Cerraduras')">
+            <div class="stat-box">AC</div>
+            <div class="input-percent"><input type="number" id="thief-ac" readonly><span class="percent-symbol">%</span></div>
+            <div class="stat-desc"><b>Cerraduras</b></div>
+          </div>
+          <div class="ame-skill-btn-box clickable touch-target-btn" id="skill-thief-et-box" onclick="initRoll('thief','thief-et','Encontrar/Desactivar Trampas')">
+            <div class="stat-box">ET</div>
+            <div class="input-percent"><input type="number" id="thief-et" readonly><span class="percent-symbol">%</span></div>
+            <div class="stat-desc"><b>Trampas</b></div>
+          </div>
+          <div class="ame-skill-btn-box clickable touch-target-btn" id="skill-thief-rb-box" onclick="initRoll('thief','thief-rb','Hurtar')">
+            <div class="stat-box">HU</div>
+            <div class="input-percent"><input type="number" id="thief-rb" readonly><span class="percent-symbol">%</span></div>
+            <div class="stat-desc"><b>Hurtar</b></div>
+          </div>
+          <div class="ame-skill-btn-box clickable touch-target-btn" id="skill-thief-ms-box" onclick="initRoll('thief','thief-ms','Moverse en Silencio')">
+            <div class="stat-box">MS</div>
+            <div class="input-percent"><input type="number" id="thief-ms" readonly><span class="percent-symbol">%</span></div>
+            <div class="stat-desc"><b>Silencio</b></div>
+          </div>
+          <div class="ame-skill-btn-box clickable touch-target-btn" id="skill-thief-es-box" onclick="initRoll('thief','thief-es','Esconderse en las Sombras')">
+            <div class="stat-box">ES</div>
+            <div class="input-percent"><input type="number" id="thief-es" readonly><span class="percent-symbol">%</span></div>
+            <div class="stat-desc"><b>Sombras</b></div>
+          </div>
+          <div class="ame-skill-btn-box clickable touch-target-btn" id="skill-thief-em-box" onclick="initRoll('thief','thief-em','Escalar Muros')">
+            <div class="stat-box">EM</div>
+            <div class="input-percent"><input type="number" id="thief-em" readonly><span class="percent-symbol">%</span></div>
+            <div class="stat-desc"><b>Escalar</b></div>
+          </div>
+          <div class="ame-skill-btn-box clickable touch-target-btn" id="skill-thief-er-box" onclick="initRoll('skill','thief-er-val','Escuchar Ruidos')">
+            <div class="stat-box">ER</div>
+            <div class="input-with-label"><input type="number" id="thief-er-val" value="2" readonly><span class="inner-label">-en-6</span></div>
+            <div class="stat-desc"><b>Oír Ruidos</b></div>
+          </div>
+          <div class="ame-skill-btn-box clickable touch-target-btn" id="skill-thief-extra-box" style="display:none;" onclick="initRoll('thief','thief-extra-val','Habilidad Especial')">
+            <div class="stat-box" id="thief-extra-abbr">HE</div>
+            <div class="input-percent"><input type="number" id="thief-extra-val" readonly><span class="percent-symbol">%</span></div>
+            <div class="stat-desc"><b id="thief-extra-label">Especial</b></div>
+          </div>
+        </div>
+        <div class="border mt-2 ame-card-box" id="box-backstab" style="padding:6px; background:#fafafa;">
+          <div class="flex align-center justify-between"><span style="font-family:var(--font-heading); font-size:0.85rem; font-weight:bold;">APUÑALAR (Por la espalda)</span><button type="button" class="btn-action clickable touch-target-btn" style="padding:4px 8px; font-size:0.75rem;" onclick="initRoll('backstab', null, 'Ataque por la Espalda')">TIRAR (+4)</button></div>
+          <div class="flex align-center gap-4 mt-2"><span class="italic" style="font-size:0.75rem; flex:1;">Multiplicador Daño:</span><input type="text" id="thief-backstab" value="x2 Daño" style="width:75px; border-bottom:1.5px solid black; text-align:center; font-weight:bold; font-family:var(--font-heading); font-size:0.9rem;"></div>
+        </div>
+      </div>
+
+      <!-- ================= PÁGINA 2 ================= -->
+      <div class="page-break">PÁGINA 2: MAGIA, EQUIPO Y EXPERIENCIA</div>
+
+      <div class="print-page-2-grid">
+        
+        <!-- EXPULSAR MUERTOS VIVIENTES -->
+        <div id="sec-turn-undead" style="display:none; margin-top:6px;">
+          <div class="flex align-center justify-between mb-2"><h2 class="ame-section-title" style="margin:0;">Expulsar Muertos Vivientes</h2><button type="button" class="btn-action clickable touch-target-btn" style="font-size:0.8rem; padding:4px 8px;" onclick="initRoll('turn_undead', null, 'Expulsar Muertos')">TIRAR 2d6</button></div>
+          <table class="turn-table">
+            <tr><th>DG1</th><th>DG2</th><th>DG3</th><th>DG4</th><th>DG5</th><th>DG6</th><th>DG7</th><th>DG8</th><th>DG9</th><th>Inf</th></tr>
+            <tr>
+              <td id="turn-cell-1"><input type="text" id="turn-1" value="7" readonly></td>
+              <td id="turn-cell-2"><input type="text" id="turn-2" value="9" readonly></td>
+              <td id="turn-cell-3"><input type="text" id="turn-3" value="11" readonly></td>
+              <td id="turn-cell-4"><input type="text" id="turn-4" value="—" readonly></td>
+              <td id="turn-cell-5"><input type="text" id="turn-5" value="—" readonly></td>
+              <td id="turn-cell-6"><input type="text" id="turn-6" value="—" readonly></td>
+              <td id="turn-cell-7"><input type="text" id="turn-7" value="—" readonly></td>
+              <td id="turn-cell-8"><input type="text" id="turn-8" value="—" readonly></td>
+              <td id="turn-cell-9"><input type="text" id="turn-9" value="—" readonly></td>
+              <td id="turn-cell-10"><input type="text" id="turn-10" value="—" readonly></td>
+            </tr>
+          </table>
+        </div>
+
+        <!-- MAGIA ARCANA -->
+        <div id="sec-arcane-spells" style="display:none; margin-top:6px;">
+          <h2 class="ame-section-title">Magia Arcana (Libro de Conjuros)</h2>
+          <div style="font-size:0.72rem; font-style:italic;">Espacios de conjuro memorizables por día:</div>
+          <div class="spell-slots-grid" style="grid-template-columns:repeat(9, 1fr);">
+            <div class="slot-card"><div class="slot-header">NV1</div><input type="number" id="arcane-slot-1" placeholder="0"></div>
+            <div class="slot-card"><div class="slot-header">NV2</div><input type="number" id="arcane-slot-2" placeholder="0"></div>
+            <div class="slot-card"><div class="slot-header">NV3</div><input type="number" id="arcane-slot-3" placeholder="0"></div>
+            <div class="slot-card"><div class="slot-header">NV4</div><input type="number" id="arcane-slot-4" placeholder="0"></div>
+            <div class="slot-card"><div class="slot-header">NV5</div><input type="number" id="arcane-slot-5" placeholder="0"></div>
+            <div class="slot-card" id="slot-card-arcane-6"><div class="slot-header">NV6</div><input type="number" id="arcane-slot-6" placeholder="0"></div>
+            <div class="slot-card" id="slot-card-arcane-7"><div class="slot-header">NV7</div><input type="number" id="arcane-slot-7" placeholder="0"></div>
+            <div class="slot-card" id="slot-card-arcane-8"><div class="slot-header">NV8</div><input type="number" id="arcane-slot-8" placeholder="0"></div>
+            <div class="slot-card" id="slot-card-arcane-9"><div class="slot-header">NV9</div><input type="number" id="arcane-slot-9" placeholder="0"></div>
+          </div>
+          <div class="flex justify-between align-center mt-3"><span class="bold" style="font-family:var(--font-heading); font-size:0.85rem;">GRIMORIO</span></div>
+          <div class="spell-level-block" id="block-arcane-1"><div class="spell-level-header"><h3>Nivel 1</h3><button type="button" class="btn-action touch-target-btn" onclick="openSpellModal('mago',1)">+ Añadir</button></div><div id="arcane-list-1" class="flex-col gap-2"></div></div>
+          <div class="spell-level-block" id="block-arcane-2"><div class="spell-level-header"><h3>Nivel 2</h3><button type="button" class="btn-action touch-target-btn" onclick="openSpellModal('mago',2)">+ Añadir</button></div><div id="arcane-list-2" class="flex-col gap-2"></div></div>
+          <div class="spell-level-block" id="block-arcane-3"><div class="spell-level-header"><h3>Nivel 3</h3><button type="button" class="btn-action touch-target-btn" onclick="openSpellModal('mago',3)">+ Añadir</button></div><div id="arcane-list-3" class="flex-col gap-2"></div></div>
+          <div class="spell-level-block" id="block-arcane-4"><div class="spell-level-header"><h3>Nivel 4</h3><button type="button" class="btn-action touch-target-btn" onclick="openSpellModal('mago',4)">+ Añadir</button></div><div id="arcane-list-4" class="flex-col gap-2"></div></div>
+          <div class="spell-level-block" id="block-arcane-5"><div class="spell-level-header"><h3>Nivel 5</h3><button type="button" class="btn-action touch-target-btn" onclick="openSpellModal('mago',5)">+ Añadir</button></div><div id="arcane-list-5" class="flex-col gap-2"></div></div>
+          <div class="spell-level-block" id="block-arcane-6"><div class="spell-level-header"><h3>Nivel 6</h3><button type="button" class="btn-action touch-target-btn" onclick="openSpellModal('mago',6)">+ Añadir</button></div><div id="arcane-list-6" class="flex-col gap-2"></div></div>
+          <div class="spell-level-block" id="block-arcane-7"><div class="spell-level-header"><h3>Nivel 7</h3><button type="button" class="btn-action touch-target-btn" onclick="openSpellModal('mago',7)">+ Añadir</button></div><div id="arcane-list-7" class="flex-col gap-2"></div></div>
+          <div class="spell-level-block" id="block-arcane-8"><div class="spell-level-header"><h3>Nivel 8</h3><button type="button" class="btn-action touch-target-btn" onclick="openSpellModal('mago',8)">+ Añadir</button></div><div id="arcane-list-8" class="flex-col gap-2"></div></div>
+          <div class="spell-level-block" id="block-arcane-9"><div class="spell-level-header"><h3>Nivel 9</h3><button type="button" class="btn-action touch-target-btn" onclick="openSpellModal('mago',9)">+ Añadir</button></div><div id="arcane-list-9" class="flex-col gap-2"></div></div>
+        </div>
+
+        <!-- MAGIA DIVINA -->
+        <div id="sec-divine-spells" style="display:none; margin-top:6px;">
+          <h2 class="ame-section-title">Magia Divina (Plegarias)</h2>
+          <div style="font-size:0.72rem; font-style:italic;">Espacios de conjuro otorgados por los Dioses:</div>
+          <div class="spell-slots-grid" style="grid-template-columns:repeat(7, 1fr);">
+            <div class="slot-card"><div class="slot-header">NV1</div><input type="number" id="divine-slot-1" placeholder="0"></div>
+            <div class="slot-card"><div class="slot-header">NV2</div><input type="number" id="divine-slot-2" placeholder="0"></div>
+            <div class="slot-card"><div class="slot-header">NV3</div><input type="number" id="divine-slot-3" placeholder="0"></div>
+            <div class="slot-card"><div class="slot-header">NV4</div><input type="number" id="divine-slot-4" placeholder="0"></div>
+            <div class="slot-card"><div class="slot-header">NV5</div><input type="number" id="divine-slot-5" placeholder="0"></div>
+            <div class="slot-card" id="slot-card-divine-6"><div class="slot-header">NV6</div><input type="number" id="divine-slot-6" placeholder="0"></div>
+            <div class="slot-card" id="slot-card-divine-7"><div class="slot-header">NV7</div><input type="number" id="divine-slot-7" placeholder="0"></div>
+          </div>
+          <div class="flex justify-between align-center mt-3"><span class="bold" style="font-family:var(--font-heading); font-size:0.85rem;">ORACIONES PREPARADAS</span></div>
+          <div class="spell-level-block" id="block-divine-1"><div class="spell-level-header"><h3>Nivel 1</h3><button type="button" class="btn-action touch-target-btn" onclick="openSpellModal('clerigo',1)">+ Añadir</button></div><div id="divine-list-1" class="flex-col gap-2"></div></div>
+          <div class="spell-level-block" id="block-divine-2"><div class="spell-level-header"><h3>Nivel 2</h3><button type="button" class="btn-action touch-target-btn" onclick="openSpellModal('clerigo',2)">+ Añadir</button></div><div id="divine-list-2" class="flex-col gap-2"></div></div>
+          <div class="spell-level-block" id="block-divine-3"><div class="spell-level-header"><h3>Nivel 3</h3><button type="button" class="btn-action touch-target-btn" onclick="openSpellModal('clerigo',3)">+ Añadir</button></div><div id="divine-list-3" class="flex-col gap-2"></div></div>
+          <div class="spell-level-block" id="block-divine-4"><div class="spell-level-header"><h3>Nivel 4</h3><button type="button" class="btn-action touch-target-btn" onclick="openSpellModal('clerigo',4)">+ Añadir</button></div><div id="divine-list-4" class="flex-col gap-2"></div></div>
+          <div class="spell-level-block" id="block-divine-5"><div class="spell-level-header"><h3>Nivel 5</h3><button type="button" class="btn-action touch-target-btn" onclick="openSpellModal('clerigo',5)">+ Añadir</button></div><div id="divine-list-5" class="flex-col gap-2"></div></div>
+          <div class="spell-level-block" id="block-divine-6"><div class="spell-level-header"><h3>Nivel 6</h3><button type="button" class="btn-action touch-target-btn" onclick="openSpellModal('clerigo',6)">+ Añadir</button></div><div id="divine-list-6" class="flex-col gap-2"></div></div>
+          <div class="spell-level-block" id="block-divine-7"><div class="spell-level-header"><h3>Nivel 7</h3><button type="button" class="btn-action touch-target-btn" onclick="openSpellModal('clerigo',7)">+ Añadir</button></div><div id="divine-list-7" class="flex-col gap-2"></div></div>
+        </div>
+
+        <!-- MAGIA DRUÍDICA -->
+        <div id="sec-druid-spells" style="display:none; margin-top:6px;">
+          <h2 class="ame-section-title">Magia Druídica</h2>
+          <div style="font-size:0.72rem; font-style:italic;">Espacios de conjuro otorgados por la Naturaleza:</div>
+          <div class="spell-slots-grid" style="grid-template-columns:repeat(7, 1fr);">
+            <div class="slot-card"><div class="slot-header">NV1</div><input type="number" id="druid-slot-1" placeholder="0"></div>
+            <div class="slot-card"><div class="slot-header">NV2</div><input type="number" id="druid-slot-2" placeholder="0"></div>
+            <div class="slot-card"><div class="slot-header">NV3</div><input type="number" id="druid-slot-3" placeholder="0"></div>
+            <div class="slot-card"><div class="slot-header">NV4</div><input type="number" id="druid-slot-4" placeholder="0"></div>
+            <div class="slot-card"><div class="slot-header">NV5</div><input type="number" id="druid-slot-5" placeholder="0"></div>
+            <div class="slot-card" id="slot-card-druid-6"><div class="slot-header">NV6</div><input type="number" id="druid-slot-6" placeholder="0"></div>
+            <div class="slot-card" id="slot-card-druid-7"><div class="slot-header">NV7</div><input type="number" id="druid-slot-7" placeholder="0"></div>
+          </div>
+          <div class="flex justify-between align-center mt-3"><span class="bold" style="font-family:var(--font-heading); font-size:0.85rem;">CONJUROS PREPARADOS</span></div>
+          <div class="spell-level-block" id="block-druid-1"><div class="spell-level-header"><h3>Nivel 1</h3><button type="button" class="btn-action touch-target-btn" onclick="openSpellModal('druida',1)">+ Añadir</button></div><div id="druid-list-1" class="flex-col gap-2"></div></div>
+          <div class="spell-level-block" id="block-druid-2"><div class="spell-level-header"><h3>Nivel 2</h3><button type="button" class="btn-action touch-target-btn" onclick="openSpellModal('druida',2)">+ Añadir</button></div><div id="druid-list-2" class="flex-col gap-2"></div></div>
+          <div class="spell-level-block" id="block-druid-3"><div class="spell-level-header"><h3>Nivel 3</h3><button type="button" class="btn-action touch-target-btn" onclick="openSpellModal('druida',3)">+ Añadir</button></div><div id="druid-list-3" class="flex-col gap-2"></div></div>
+          <div class="spell-level-block" id="block-druid-4"><div class="spell-level-header"><h3>Nivel 4</h3><button type="button" class="btn-action touch-target-btn" onclick="openSpellModal('druida',4)">+ Añadir</button></div><div id="druid-list-4" class="flex-col gap-2"></div></div>
+          <div class="spell-level-block" id="block-druid-5"><div class="spell-level-header"><h3>Nivel 5</h3><button type="button" class="btn-action touch-target-btn" onclick="openSpellModal('druida',5)">+ Añadir</button></div><div id="druid-list-5" class="flex-col gap-2"></div></div>
+          <div class="spell-level-block" id="block-druid-6"><div class="spell-level-header"><h3>Nivel 6</h3><button type="button" class="btn-action touch-target-btn" onclick="openSpellModal('druida',6)">+ Añadir</button></div><div id="druid-list-6" class="flex-col gap-2"></div></div>
+          <div class="spell-level-block" id="block-druid-7"><div class="spell-level-header"><h3>Nivel 7</h3><button type="button" class="btn-action touch-target-btn" onclick="openSpellModal('druida',7)">+ Añadir</button></div><div id="druid-list-7" class="flex-col gap-2"></div></div>
+        </div>
+
+        <!-- CARGA Y PESO TOTAL DEL PERSONAJE (KG) -->
+        <h2 class="ame-section-title mt-4">Carga del Aventurero</h2>
+        <div class="encumbrance-bar">
+          <div class="enc-bracket active" id="bracket-120">Normal<br><b id="bracket-mov-norm">30 m</b></div>
+          <div class="enc-bracket" id="bracket-60">Pesada (30-80 Kg)<br><b id="bracket-mov-pes">15 m</b></div>
+          <div class="enc-bracket" id="bracket-30">Sobrecarga (>80 Kg)<br><b>Inmóvil</b></div>
+        </div>
+        <div class="flex justify-between align-center border mt-2 ame-card-box" style="padding:5px 8px; background:#fafafa;">
+          <span style="font-family:var(--font-heading); font-size:0.95rem; font-weight:bold;">PESO EN MOCHILA / ENCIMA:</span>
+          <span style="font-family:var(--font-heading); font-size:1.1rem; font-weight:bold;" id="total-weight-display">0 Kg</span>
+        </div>
+
+        <!-- TESORO Y MONEDAS -->
+        <div class="flex justify-between align-center mt-3">
+          <h3 style="margin:0;">Tesoro y Monedas</h3>
+          <input type="hidden" id="initial-gold-rolled" value="false">
+          <button type="button" id="btn-initial-gold" class="btn-action clickable touch-target-btn" style="font-size:0.72rem; padding:4px 8px;" onclick="rollInitialGold()">ORO INICIAL</button>
+        </div>
+        <div class="grid" style="grid-template-columns: repeat(5, 1fr); gap:3px; margin-top:2px; display: grid;">
+          <div class="border text-center ame-coin-box"><span style="font-size:0.68rem; font-weight:bold;">Platino (mpt)</span><input type="number" id="coin-mpt" value="0" oninput="calculateEncumbrance()" style="text-align:center; height:24px;"></div>
+          <div class="border text-center ame-coin-box"><span style="font-size:0.68rem; font-weight:bold;">Oro (mo)</span><input type="number" id="coin-mo" value="0" oninput="calculateEncumbrance()" style="text-align:center; height:24px;"></div>
+          <div class="border text-center ame-coin-box"><span style="font-size:0.68rem; font-weight:bold;">Electro (me)</span><input type="number" id="coin-me" value="0" oninput="calculateEncumbrance()" style="text-align:center; height:24px;"></div>
+          <div class="border text-center ame-coin-box"><span style="font-size:0.68rem; font-weight:bold;">Plata (mp)</span><input type="number" id="coin-mp" value="0" oninput="calculateEncumbrance()" style="text-align:center; height:24px;"></div>
+          <div class="border text-center ame-coin-box"><span style="font-size:0.68rem; font-weight:bold;">Cobre (mc)</span><input type="number" id="coin-mc" value="0" oninput="calculateEncumbrance()" style="text-align:center; height:24px;"></div>
+        </div>
+
+        <div style="display:none;">
+          <input type="text" id="mov-overland" value="15 km">
+          <input type="text" id="mov-encounter" value="10 m">
+        </div>
+
+        <div class="flex justify-between align-center mt-3">
+          <h3>Inventario Personal (Pertrechos)</h3>
+          <div class="flex gap-4">
+            <button type="button" class="btn-action touch-target-btn" onclick="openShop()">+ Tienda</button>
+            <button type="button" class="btn-action touch-target-btn" onclick="addEquipmentRow('', 0)">+ Objeto</button>
+          </div>
+        </div>
+        
+        <div class="border mt-2 ame-card-box" style="padding:6px;">
+          <div class="flex justify-between italic" style="font-size:0.75rem; border-bottom:1px solid black; padding-bottom:3px;">
+            <span>Descripción del pertrecho</span>
+            <span style="width:60px; text-align:center;">Peso (Kg)</span>
+          </div>
+          <div id="equipment-items-list" class="flex-col gap-2 mt-2"></div>
+        </div>
+
+        <!-- SECCIÓN DE DOBLE INVENTARIO: MONTURAS Y TRANSPORTES -->
+        <div id="sec-mount-inventory" class="mt-3 border ame-card-box" style="display:none; padding:6px; background:#fdfcf9;">
+          <div class="flex justify-between align-center mb-2" style="border-bottom:1.5px solid #000; padding-bottom:3px;">
+            <h3 style="margin:0; font-size:0.9rem;" id="mount-inv-title">Carga de Montura / Transporte</h3>
+            <span id="mount-weight-badge" class="stat-mod-chip chip-zero" style="font-size:0.75rem; font-weight:bold;">0 / 100 Kg</span>
+          </div>
+          <div class="flex justify-between italic mb-2" style="font-size:0.75rem; border-bottom:1px dashed #ccc; padding-bottom:2px;">
+            <span>Objetos en alforjas / transporte</span>
+            <span style="width:60px; text-align:center;">Peso (Kg)</span>
+          </div>
+          <div id="mount-equipment-items-list" class="flex-col gap-2"></div>
+        </div>
+
+        <!-- RELOJ DE EXPLORACIÓN -->
+        <div class="mt-3 border ame-card-box" style="padding:6px; background:#fafafa;" id="sec-time-tracker">
+          <div class="flex justify-between align-center mb-2" style="border-bottom:1px solid #aaa; padding-bottom:3px;">
+            <h3 style="margin:0; font-size:0.9rem;">Reloj de Exploración</h3>
+            <div class="flex align-center gap-4">
+              <span id="time-phase-container"></span>
+              <span id="time-phase-label" style="font-family:var(--font-heading); font-size:0.75rem; font-weight:bold;">MAÑANA</span>
+            </div>
+          </div>
+
+          <div class="flex align-center gap-4 mb-2">
+            <div class="flex-col">
+              <span class="italic" style="font-size:0.7rem;">Día</span>
+              <input type="number" id="time-day" value="1" min="1" onchange="autoSave()" style="width:40px; font-weight:bold; border:1.5px solid black; background:#fff; text-align:center; height:32px; font-size:0.85rem;">
+            </div>
+            <div class="flex-col">
+              <span class="italic" style="font-size:0.7rem;">Hora</span>
+              <input type="time" id="time-clock" value="08:00" onchange="onManualTimeChange()" style="width:78px; font-family:var(--font-heading); font-weight:bold; border:1.5px solid black; background:#fff; text-align:center; height:32px; font-size:0.85rem;">
+            </div>
+            <div class="flex-col" style="flex:1;">
+              <span class="italic" style="font-size:0.7rem;">Avanzar Tiempo</span>
+              <div class="flex gap-2">
+                <button type="button" class="hp-btn flex-1 touch-target-btn" style="height:32px; font-size:0.7rem;" onclick="advanceTurnAction('explore')">+1 TURNO</button>
+                <button type="button" class="hp-btn flex-1 touch-target-btn" style="height:32px; font-size:0.7rem;" onclick="advanceTurnAction('rest')">DESCANSO (10M)</button>
+                <button type="button" class="hp-btn flex-1 touch-target-btn" style="height:32px; font-size:0.7rem;" onclick="advanceTurnAction('hour')">+1 HORA</button>
+                <button type="button" class="hp-btn flex-1 touch-target-btn" style="height:32px; font-size:0.7rem; background:#111; color:#fff;" onclick="applyLongRest()">REPOSO 24H (1d4)</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="turn-boxes-grid" id="main-turn-boxes">
+            <div class="turn-box-item" id="tbox-1">1</div>
+            <div class="turn-box-item" id="tbox-2">2</div>
+            <div class="turn-box-item" id="tbox-3">3</div>
+            <div class="turn-box-item" id="tbox-4">4</div>
+            <div class="turn-box-item" id="tbox-5">5</div>
+            <div class="turn-box-item rest-box" id="tbox-6">! 6</div>
+          </div>
+        </div>
+
+        <h2 class="ame-section-title mt-3">Diario de Aventuras y Notas</h2>
+        <div class="box-container ame-card-box"><textarea class="notes-area" id="notes-main" style="min-height:85px;" placeholder="Pistas, rumores en Robleda, tesoros, seguidores, mapas..."></textarea></div>
+
+        <!-- EXPERIENCIA EN 3 CASILLAS -->
+        <div class="mt-3 border ame-card-box" style="padding:6px;">
+          <div class="flex justify-between align-center mb-2" style="border-bottom:1.5px solid #000; padding-bottom:3px;">
+            <h3 style="margin:0; font-size:0.85rem;">EXPERIENCIA</h3>
+            <div class="flex align-center gap-2">
+              <span style="font-family:var(--font-heading); font-weight:bold; font-size:0.75rem;">PX ACTUALES:</span>
+              <input type="number" id="char-xp" placeholder="0" onchange="syncXP(this.value)" style="width:85px; font-weight:bold; font-size:0.95rem; border-bottom:1.5px solid #000; text-align:center; height:24px;">
+            </div>
+          </div>
+          <div class="ame-xp-controls-grid">
+            <div class="flex-col">
+              <span class="italic" style="font-size:0.7rem;">PX a cobrar</span>
+              <div class="flex align-center gap-2">
+                <input type="number" id="xp-session" placeholder="0" style="font-size:1rem; font-weight:bold; border:1.5px solid var(--border-color); text-align:center; height:32px; width:100%; min-width:55px;">
+                <button type="button" class="hp-btn clickable ame-xp-cobrar-btn touch-target-btn" style="height:32px; padding:0 8px;" onclick="manualApplySessionXP()">COBRAR</button>
+              </div>
+            </div>
+            <div class="flex-col">
+              <div class="flex justify-between align-center">
+                <span class="italic" style="font-size:0.7rem;">Sig. Nivel</span>
+                <span class="stat-mod-chip chip-zero" id="xp-mod-badge" style="font-size:0.68rem; padding:1px 4px; margin:0;">BONO: +0%</span>
+              </div>
+              <div class="flex align-center gap-2">
+                <input type="text" id="xp-next-level" readonly style="font-size:0.95rem; font-weight:bold; border:1.5px solid var(--border-color); text-align:center; height:32px; width:100%;">
+                <button type="button" class="hp-btn clickable touch-target-btn" style="font-size:0.8rem; height:32px; padding:0 10px; flex-shrink:0;" onclick="levelUp()" title="Forzar subida de nivel">+LVL</button>
+              </div>
+            </div>
+          </div>
+        </div>
+        
+        <!-- BOTONES DE ACCIÓN INFERIORES -->
+        <div class="bottom-actions-container">
+          <div class="flex justify-center gap-6 flex-wrap">
+            <button type="button" class="btn-rest touch-target-btn" style="background:#000; min-height:44px;" onclick="openExportModal()">EXPORTAR FICHA</button>
+            <button type="button" class="btn-rest touch-target-btn" style="background:#333; min-height:44px;" onclick="document.getElementById('import-file').click()">IMPORTAR FICHA</button>
+            <button type="button" class="btn-rest touch-target-btn" style="background:#000; min-height:44px;" onclick="openSettingsModal()">
+              <svg viewBox="0 0 24 24" style="width:18px; height:18px; fill:currentColor;"><path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"/></svg>
+              <span>AJUSTES</span>
+            </button>
+            <input type="file" id="import-file" style="display:none;" accept=".json" onchange="importData(event)">
+          </div>
+          <div class="flex justify-center">
+            <button type="button" class="btn-rest btn-danger touch-target-btn" style="min-height:44px;" onclick="resetSheet()">NUEVA FICHA (BORRAR)</button>
+          </div>
+        </div>
+
+        <!-- PERTRECHOS EN LA BASE -->
+        <div class="ame-footer-gear-container text-center">
+          <img src="frame_bottom.png" alt="" class="ame-footer-gear-img">
+        </div>
+
+      </div>
+
+      <div style="text-align: center; font-size: 0.7rem; margin-top: 8px; margin-bottom: 20px; color: #444; font-family: var(--font-heading); letter-spacing: 0.5px;">Aventuras en la Marca del Este — Ficha Web Automatizada</div>
+    </main>
+
+    <aside class="flank-side flank-right" aria-hidden="true">
+      <img src="frame_right.png" alt="" class="flank-totem-img">
+    </aside>
+
+  </div>
+
+  <!-- BOTONES FLOTANTES FAB -->
+  <div class="fab-container" id="fab-container">
+    <button type="button" class="fab-btn touch-target-btn" id="fab-dice" onclick="openFreeDiceModal()" title="Lanzador Libre de Dados y Herramientas">
+      <img src="favicon.png" alt="Dados" style="width:30px; height:30px; object-fit:contain;">
+    </button>
+    <button type="button" class="fab-btn touch-target-btn" id="fab-hourglass" onclick="onHourglassFABClick()" title="Avanzar 1 Turno (10 min)">
+      <svg viewBox="0 0 24 24"><path d="M5 2h14v3l-5 5 5 5v3H5v-3l5-5-5-5V2z"/><line x1="7" y1="2" x2="17" y2="2"/><line x1="7" y1="22" x2="17" y2="22"/><line x1="10" y1="14" x2="14" y2="14"/></svg>
+    </button>
+  </div>
+
+  <!-- MODAL DE MANIOBRAS TÁCTICAS -->
+  <div id="tactical-maneuvers-modal" class="modal-overlay" onclick="if(event.target===this) closeTacticalManeuversModal()">
+    <div class="modal-content" style="max-width:410px; max-height:85vh;">
+      <div class="modal-header">
+        <h3 style="color:white; margin:0; letter-spacing:1px;">MANIOBRAS TÁCTICAS (AME)</h3>
+        <button type="button" class="btn-delete touch-target-btn" onclick="closeTacticalManeuversModal()">✕</button>
+      </div>
+      <div class="modal-body" style="padding:12px; gap:8px; text-align:left; font-size:0.85rem; line-height:1.35;">
+        <div style="border-bottom:1px solid #ccc; padding-bottom:6px;" class="flex justify-between align-center gap-4">
+          <div style="flex:1;">
+            <b style="color:#0056b3;">CARGA (+2 Atq / -4 CA [+4 CAD]):</b><br>
+            Mueve todo el movimiento con +2 al ataque y -4 a la CA. A caballo con lanza causa <b>daño doble (x2)</b>.
+          </div>
+          <button type="button" class="btn-action clickable touch-target-btn" style="font-size:0.75rem; padding:4px 8px; flex-shrink:0;" onclick="addEffectFromPreset('Carga', (getVal('ac-system')==='asc' ? -4 : 4), 2, 0, 0, 'buff', 1); closeTacticalManeuversModal();">ACTIVAR</button>
+        </div>
+        <div style="border-bottom:1px solid #ccc; padding-bottom:6px;" class="flex justify-between align-center gap-4">
+          <div style="flex:1;">
+            <b style="color:#0056b3;">LUCHA DEFENSIVA (-4 Atq / +2 CA [-2 CAD]):</b><br>
+            Se concentra en bloquear. -4 a las tiradas de ataque y mejora su CA en 2 puntos.
+          </div>
+          <button type="button" class="btn-action clickable touch-target-btn" style="font-size:0.75rem; padding:4px 8px; flex-shrink:0;" onclick="addEffectFromPreset('Lucha Defensiva', (getVal('ac-system')==='asc' ? 2 : -2), -4, 0, 0, 'buff', 1); closeTacticalManeuversModal();">ACTIVAR</button>
+        </div>
+        <div style="border-bottom:1px solid #ccc; padding-bottom:6px;" class="flex justify-between align-center gap-4">
+          <div style="flex:1;">
+            <b style="color:#0056b3;">COMBATE CON DOS ARMAS (-2 Atq / -4 sec.):</b><br>
+            Requiere FUE o DES principal. Arma secundaria pequeña. Aplica -2 al ataque principal y -4 al secundario.
+          </div>
+          <button type="button" class="btn-action clickable touch-target-btn" style="font-size:0.75rem; padding:4px 8px; flex-shrink:0;" onclick="addEffectFromPreset('Dos Armas', 0, -2, 0, 0, 'buff', 1); closeTacticalManeuversModal();">ACTIVAR</button>
+        </div>
+        <div style="border-bottom:1px solid #ccc; padding-bottom:6px;" class="flex justify-between align-center gap-4">
+          <div style="flex:1;">
+            <b style="color:#0056b3;">APUNTAR (PROYECTILES):</b><br>
+            Gasta 1 asalto apuntando sin DES a la CA. Siguiente asalto: <b>+4 con arco/honda o +8 con ballesta</b>.
+          </div>
+          <button type="button" class="btn-action clickable touch-target-btn" style="font-size:0.75rem; padding:4px 8px; flex-shrink:0;" onclick="addEffectFromPreset('Apuntar', 0, 0, 0, 0, 'buff', 1); closeTacticalManeuversModal();">ACTIVAR</button>
+        </div>
+        <div style="border-bottom:1px solid #ccc; padding-bottom:6px;" class="flex justify-between align-center gap-4">
+          <div style="flex:1;">
+            <b style="color:#0056b3;">ATAQUE POR LA ESPALDA (+2 Atq):</b><br>
+            Atacante gana +2 al ataque y objetivo pierde DES y escudo (Apuñalar Ladrón x2 / Asesino x3).
+          </div>
+          <button type="button" class="btn-action clickable touch-target-btn" style="font-size:0.75rem; padding:4px 8px; flex-shrink:0;" onclick="addEffectFromPreset('Ataque por la Espalda', 0, 2, 0, 0, 'buff', 1); closeTacticalManeuversModal();">ACTIVAR</button>
+        </div>
+        <div style="border-bottom:1px solid #ccc; padding-bottom:6px;" class="flex justify-between align-center gap-4">
+          <div style="flex:1;">
+            <b style="color:#0056b3;">COMBATE BAJO EL AGUA (-4 Atq / -2 CA):</b><br>
+            Penalizador de -4 al ataque, penalizador de armadura de 2 a la CA y mitad de movimiento.
+          </div>
+          <button type="button" class="btn-action clickable touch-target-btn" style="font-size:0.75rem; padding:4px 8px; flex-shrink:0;" onclick="addEffectFromPreset('Bajo el Agua', (getVal('ac-system')==='asc' ? -2 : 2), -4, 0, 0, 'debuff', 1); closeTacticalManeuversModal();">ACTIVAR</button>
+        </div>
+        <div>
+          <b style="color:#0056b3;">COMBATE SIN ARMAS:</b><br>
+          Puñetazo causa 1 punto de daño + modificador de FUE/CON (mínimo 1 PG).
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL DE AVISO DE TURNO -->
+  <div id="turn-alert-modal" class="modal-overlay" style="z-index:100003;" onclick="if(event.target===this) closeTurnAlert()">
+    <div class="modal-content" style="max-width:350px; text-align:center;">
+      <div class="modal-header" style="justify-content:center;">
+        <h3 style="color:white; margin:0; letter-spacing:1px;">TURNO REGISTRADO (+10 MIN)</h3>
+      </div>
+      <div class="modal-body" style="padding:15px; gap:8px;">
+        <div class="flex justify-between align-center border" style="padding:4px 8px; background:#fafafa;">
+          <span style="font-family:var(--font-heading); font-size:1.05rem; font-weight:bold;" id="alert-time-display">Día 1 — 08:10</span>
+          <div class="flex align-center gap-4" id="alert-phase-container"></div>
+        </div>
+
+        <div style="font-size:0.75rem; font-style:italic; margin-top:4px;">Ciclo de actividad horaria:</div>
+        <div class="turn-boxes-grid" id="alert-turn-boxes">
+          <div class="turn-box-item" id="atbox-1">1</div>
+          <div class="turn-box-item" id="atbox-2">2</div>
+          <div class="turn-box-item" id="atbox-3">3</div>
+          <div class="turn-box-item" id="atbox-4">4</div>
+          <div class="turn-box-item" id="atbox-5">5</div>
+          <div class="turn-box-item rest-box" id="atbox-6">! 6</div>
+        </div>
+
+        <div id="alert-lights-status" style="font-size:0.8rem; font-family:var(--font-heading); text-align:left; padding:4px 6px; border:1px solid #ccc; background:#fff;"></div>
+        <div id="alert-spells-status" style="font-size:0.8rem; font-family:var(--font-heading); text-align:left; padding:4px 6px; border:1px solid #ccc; background:#fff; display:none;"></div>
+        <div id="alert-messages-list" class="flex-col gap-4 mt-4"></div>
+
+        <div class="flex gap-4 mt-5 flex-wrap">
+          <button type="button" class="btn-action clickable touch-target-btn" style="flex:1; min-width:90px; justify-content:center; padding:10px; font-size:0.85rem; background:#fff; color:#000; border:2px solid #000;" onclick="applyShortRestFromAlert()">DESCANSO (10 MIN)</button>
+          <button type="button" class="btn-action clickable touch-target-btn" style="flex:1; min-width:90px; justify-content:center; padding:10px; font-size:0.85rem; background:#fff; color:#000; border:2px solid #000;" onclick="advanceTurnAction('hour', true)">+1 HORA (60 MIN)</button>
+          <button type="button" class="btn-action clickable touch-target-btn" style="flex:1; min-width:80px; justify-content:center; padding:10px; font-size:0.95rem; background:#000; color:#fff;" onclick="closeTurnAlert()">ACEPTAR</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL DE AJUSTES -->
+  <div id="settings-modal" class="modal-overlay" onclick="if(event.target===this) closeSettingsModal()">
+    <div class="modal-content" style="max-width:360px;">
+      <div class="modal-header">
+        <h3 style="color:white; margin:0; letter-spacing:1px;">AJUSTES</h3>
+        <button type="button" class="btn-delete touch-target-btn" onclick="closeSettingsModal()">✕</button>
+      </div>
+      <div class="modal-body" style="padding:15px; gap:10px; text-align:left;">
+        <div>
+          <span style="font-family:var(--font-heading); font-size:0.85rem; font-weight:bold;">MODO DEL TIME TRACKER:</span>
+          <select id="cfg-tracker-mode" style="border:2px solid black; padding:6px; font-size:0.95rem; margin-top:2px; height:38px;">
+            <option value="floating" selected>Botón flotante (solo)</option>
+            <option value="fixed">Panel fijo (solo)</option>
+            <option value="both">Panel y Botón (ambos)</option>
+            <option value="disabled">Desactivado</option>
+          </select>
+        </div>
+
+        <div>
+          <span style="font-family:var(--font-heading); font-size:0.85rem; font-weight:bold;">FRECUENCIA DE ENCUENTROS:</span>
+          <select id="cfg-encounter-freq" style="border:2px solid black; padding:6px; font-size:0.95rem; margin-top:2px; height:38px;">
+            <option value="1">Cada 1 turno (Zona de peligro)</option>
+            <option value="2" selected>Cada 2 turnos (Estándar)</option>
+            <option value="3">Cada 3 turnos</option>
+            <option value="4">Cada 4 turnos</option>
+            <option value="0">Desactivado</option>
+          </select>
+        </div>
+
+        <label class="flex align-center gap-8" style="cursor:pointer; min-height:40px;">
+          <input type="checkbox" id="cfg-early-warning" checked style="width:20px; height:20px;">
+          <span style="font-size:0.85rem;">Avisos preventivos (Turno 5 fatiga y luz agotándose)</span>
+        </label>
+
+        <label class="flex align-center gap-8" style="cursor:pointer; min-height:40px;">
+          <input type="checkbox" id="cfg-free-dice" checked style="width:20px; height:20px;">
+          <span style="font-size:0.85rem;">Mostrar botón flotante del dado d20 (Tiradas libres)</span>
+        </label>
+
+        <button type="button" class="btn-action clickable touch-target-btn mt-5" style="justify-content:center; padding:12px; font-size:1rem;" onclick="saveSettingsModal()">GUARDAR AJUSTES</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL DE DADOS LIBRES Y HERRAMIENTAS -->
+  <div id="free-dice-modal" class="modal-overlay" onclick="if(event.target===this) closeFreeDiceModal()">
+    <div class="modal-content" style="max-width:350px; text-align:center;">
+      <div class="modal-header">
+        <h3 style="color:white; margin:0; letter-spacing:1px;">LANZADOR LIBRE Y HERRAMIENTAS</h3>
+        <button type="button" class="btn-delete touch-target-btn" onclick="closeFreeDiceModal()">✕</button>
+      </div>
+      <div class="modal-body" style="padding:15px; gap:8px;">
+        <span style="font-size:0.8rem; font-weight:bold; font-family:var(--font-heading); text-transform:uppercase;">Herramientas del Narrador / PNJ</span>
+        <div class="flex-col gap-2 mb-2">
+          <button type="button" class="btn-action clickable touch-target-btn" style="font-size:0.8rem; padding:8px 4px; justify-content:center; background:#111; color:#fff;" onclick="closeFreeDiceModal(); initRoll('reaction', null, 'Reacción de PNJ / Sirvientes');">REACCIÓN PNJ Y SIRVIENTES (2d6+CAR)</button>
+          <button type="button" class="btn-action clickable touch-target-btn" style="font-size:0.8rem; padding:8px 4px; justify-content:center; background:#333; color:#fff;" onclick="closeFreeDiceModal(); initRoll('morale', null, 'Chequeo de Moral (2d6)');">CHEQUEO DE MORAL (2d6)</button>
+        </div>
+
+        <div style="font-size:0.8rem; font-style:italic; border-top:1px dashed #ccc; padding-top:6px;">Tirada instantánea de dados:</div>
+        <div class="grid" style="grid-template-columns:repeat(4, 1fr); gap:6px; display:grid;">
+          <button type="button" class="dice-chip-btn touch-target-btn" onclick="rollInstantFreeDie(4)">d4</button>
+          <button type="button" class="dice-chip-btn touch-target-btn" onclick="rollInstantFreeDie(6)">d6</button>
+          <button type="button" class="dice-chip-btn touch-target-btn" onclick="rollInstantFreeDie(8)">d8</button>
+          <button type="button" class="dice-chip-btn touch-target-btn" onclick="rollInstantFreeDie(10)">d10</button>
+          <button type="button" class="dice-chip-btn touch-target-btn" onclick="rollInstantFreeDie(12)">d12</button>
+          <button type="button" class="dice-chip-btn touch-target-btn" onclick="rollInstantFreeDie(20)">d20</button>
+          <button type="button" class="dice-chip-btn touch-target-btn" onclick="rollInstantFreeDie(100)">d100</button>
+          <button type="button" class="dice-chip-btn touch-target-btn" style="background:#eee;" onclick="clearFreeDiceFormula()">BORRAR</button>
+        </div>
+
+        <div class="flex-col gap-4 mt-5">
+          <span style="font-size:0.8rem; font-weight:bold; font-family:var(--font-heading);">FÓRMULA PERSONALIZADA:</span>
+          <input type="text" id="free-dice-formula" value="2d6+3" style="border:2px solid #000; text-align:center; font-family:var(--font-heading); font-size:1.2rem; font-weight:bold; padding:6px;">
+        </div>
+
+        <button type="button" class="btn-action clickable touch-target-btn mt-5" style="justify-content:center; padding:12px; font-size:1.15rem; background:#000; color:#fff;" onclick="rollFreeDiceFormula()">LANZAR FÓRMULA</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL DE EXPORTACIÓN -->
+  <div id="export-modal" class="modal-overlay" onclick="if(event.target===this) closeExportModal()">
+    <div class="modal-content" style="max-width:340px;">
+      <div class="modal-header">
+        <h3 style="color:white; margin:0; letter-spacing:1px;">EXPORTAR AVENTURERO</h3>
+        <button type="button" class="btn-delete touch-target-btn" onclick="closeExportModal()">✕</button>
+      </div>
+      <div class="modal-body" style="padding:16px; gap:10px;">
+        <p style="font-size:0.85rem; margin:0 0 6px 0; font-style:italic; text-align:center;">Elige el formato de salida:</p>
+        
+        <button type="button" class="chip-btn chip-btn-dark touch-target-btn" onclick="triggerPrint()">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M19 8H5c-1.66 0-3 1.34-3 3v6h4v4h12v-4h4v-6c0-1.66-1.34-3-3-3zm-3 11H8v-5h8v5zm3-7c-.55 0-1-.45-1-1s.45-1 1-1 1 .45 1 1-.45 1-1 1zm-1-9H6v4h12V3z"/></svg>
+          <span>IMPRIMIR FICHA (A4)</span>
+        </button>
+        
+        <button type="button" class="chip-btn touch-target-btn" onclick="triggerPDF()">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M20 2H8c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm-8.5 7.5c0 .83-.67 1.5-1.5 1.5H9v2H7.5V7H10c.83 0 1.5.67 1.5 1.5v1zm5 2c0 .83-.67 1.5-1.5 1.5h-2.5V7H15c.83 0 1.5.67 1.5 1.5v3zm4-3H19v1h1.5V11H19v2h-1.5V7h3v1.5zM9 9.5h1v-1H9v1zM4 6H2v14c0 1.1.9 2 2 2h14v-2H4V6zm10 5.5h1v-3h-1v3z"/></svg>
+          <span>GUARDAR EN PDF</span>
+        </button>
+        
+        <button type="button" class="chip-btn touch-target-btn" onclick="triggerJSON()">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M17 3H5c-1.11 0-2 .9-2 2v12c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2V7l-4-4zm-5 16c-1.66 0-3-1.34-3-3s1.34-3 3-3 3 1.34 3 3-1.34 3-3 3zm3-10H5V5h10v4z"/></svg>
+          <span>GUARDAR EN JSON</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL DE CONJUROS -->
+  <div id="spell-modal" class="modal-overlay" onclick="if(event.target===this) closeSpellModal()">
+    <div class="modal-content"><div class="modal-header"><h3 id="modal-title" style="color:white; margin:0;">CONJUROS</h3><button type="button" class="btn-delete touch-target-btn" onclick="closeSpellModal()">✕</button></div><div class="modal-body" id="modal-spell-list"></div></div>
+  </div>
+  
+  <!-- MODAL DE INFORMACIÓN DE CONJUROS -->
+  <div id="spell-info-modal" class="modal-overlay" style="z-index: 100001;" onclick="if(event.target===this) document.getElementById('spell-info-modal').style.display='none'">
+    <div class="modal-content" style="max-width:450px;"><div class="modal-header"><h3 id="spell-info-title" style="color:white; margin:0;">INFO</h3><button type="button" class="btn-delete touch-target-btn" onclick="document.getElementById('spell-info-modal').style.display='none'">✕</button></div><div class="modal-body" style="padding:15px; text-align:left;"><div style="font-size:0.85rem; color:#444; margin-bottom:10px; border-bottom:1px solid #ccc; padding-bottom:6px;"><strong>Alcance:</strong> <span id="spell-info-range"></span><br><strong>Duración:</strong> <span id="spell-info-duration"></span></div><div id="spell-info-desc" style="line-height:1.5; font-size:0.95rem; white-space:pre-wrap;"></div></div></div>
+  </div>
+
+  <!-- MODAL DE GOLPEAR (ARMA) -->
+  <div id="spell-strike-modal" class="modal-overlay" style="z-index: 100002;" onclick="if(event.target===this) document.getElementById('spell-strike-modal').style.display='none'">
+    <div class="modal-content" style="max-width:360px;">
+      <div class="modal-header">
+        <h3 style="color:white; margin:0;">CONJURO: GOLPEAR</h3>
+        <button type="button" class="btn-delete touch-target-btn" onclick="document.getElementById('spell-strike-modal').style.display='none'">✕</button>
+      </div>
+      <div class="modal-body" style="padding:15px; gap:8px;">
+        <p style="font-size:0.85rem; margin:0 0 8px 0; font-style:italic;">Selecciona el arma cuerpo a cuerpo a encantar (+1d6 daño, mágica durante 1 turno):</p>
+        <div id="strike-weapons-list" class="flex-col gap-4"></div>
+      </div>
+    </div>
+  </div>
+  
+  <!-- MODAL DE AÑADIR EFECTO -->
+  <div id="add-effect-modal" class="modal-overlay" onclick="if(event.target===this) document.getElementById('add-effect-modal').style.display='none'">
+    <div class="modal-content" style="max-width:360px;">
+      <div class="modal-header">
+        <h3 style="color:white; margin:0;">AÑADIR EFECTO</h3>
+        <button type="button" class="btn-delete touch-target-btn" onclick="document.getElementById('add-effect-modal').style.display='none'">✕</button>
+      </div>
+      <div class="modal-body" style="padding:15px; gap:8px;">
+        <span style="font-family:var(--font-heading); font-size:0.95rem; font-weight:bold;">EFECTOS PREDETERMINADOS (AME):</span>
+        <button type="button" class="btn-action clickable touch-target-btn" style="justify-content:space-between; padding:8px 12px; background:#0056b3;" onclick="addEffectFromPreset('Bendecir', 0, 1, 1, 0, 'buff', 6)"><span>Bendecir (6 Turnos)</span><span>+1 Atq / +1 Daño</span></button>
+        <button type="button" class="btn-action clickable touch-target-btn" style="justify-content:space-between; padding:8px 12px; background:#0056b3;" onclick="addEffectFromPreset('Protección contra el mal', -1, 0, 0, 1, 'buff', 6)"><span>Prot. contra el mal (6T)</span><span>-1 CAD / +1 TS</span></button>
+        <button type="button" class="btn-action clickable touch-target-btn" style="justify-content:space-between; padding:8px 12px; background:#0056b3;" onclick="addEffectFromPreset('Escudo', 0, 0, 0, 0, 'buff', 2)"><span>Escudo (2 Turnos)</span><span>-2 dist. / -4 CaC</span></button>
+        <button type="button" class="btn-action clickable touch-target-btn" style="justify-content:space-between; padding:8px 12px; background:#0056b3;" onclick="addEffectFromPreset('Acelerar', 0, 0, 0, 0, 'buff', 3)"><span>Acelerar (3 Turnos)</span><span>2x Mov / 2x Atq</span></button>
+        <button type="button" class="btn-action clickable touch-target-btn" style="justify-content:space-between; padding:8px 12px; background:#0056b3;" onclick="addEffectFromPreset('Piel de corteza', 0, 0, 0, 1, 'buff', 6)"><span>Piel de corteza (6T)</span><span>CA base 6 / +1 TS</span></button>
+
+        <div style="border-top:1px solid #ccc; margin-top:8px; padding-top:8px;" class="flex-col gap-4">
+          <span style="font-family:var(--font-heading); font-size:0.9rem; font-weight:bold;">EFECTO PERSONALIZADO:</span>
+          <input type="text" id="custom-eff-name" placeholder="Nombre (ej. Fuerza de Kurgus)" style="border:1px solid black; padding:6px; font-size:0.95rem; height:38px;">
+          <div class="grid" style="grid-template-columns:1fr 1fr; gap:6px; display:grid;">
+            <div><span style="font-size:0.75rem;">Mod. CA:</span><select id="custom-eff-ac" style="border:1px solid black; text-align:center; padding:4px; font-size:0.95rem; width:100%; height:34px;"><option value="5">+5</option><option value="4">+4</option><option value="3">+3</option><option value="2">+2</option><option value="1">+1</option><option value="0" selected>0</option><option value="-1">-1</option><option value="-2">-2</option><option value="-3">-3</option><option value="-4">-4</option><option value="-5">-5</option></select></div>
+            <div><span style="font-size:0.75rem;">Mod. Ataque (BA):</span><select id="custom-eff-atk" style="border:1px solid black; text-align:center; padding:4px; font-size:0.95rem; width:100%; height:34px;"><option value="5">+5</option><option value="4">+4</option><option value="3">+3</option><option value="2">+2</option><option value="1">+1</option><option value="0" selected>0</option><option value="-1">-1</option><option value="-2">-2</option><option value="-3">-3</option><option value="-4">-4</option><option value="-5">-5</option></select></div>
+            <div><span style="font-size:0.75rem;">Mod. Daño:</span><select id="custom-eff-dmg" style="border:1px solid black; text-align:center; padding:4px; font-size:0.95rem; width:100%; height:34px;"><option value="5">+5</option><option value="4">+4</option><option value="3">+3</option><option value="2">+2</option><option value="1">+1</option><option value="0" selected>0</option><option value="-1">-1</option><option value="-2">-2</option><option value="-3">-3</option><option value="-4">-4</option><option value="-5">-5</option></select></div>
+            <div><span style="font-size:0.75rem;">Mod. TS:</span><select id="custom-eff-save" style="border:1px solid black; text-align:center; padding:4px; font-size:0.95rem; width:100%; height:34px;"><option value="5">+5</option><option value="4">+4</option><option value="3">+3</option><option value="2">+2</option><option value="1">+1</option><option value="0" selected>0</option><option value="-1">-1</option><option value="-2">-2</option><option value="-3">-3</option><option value="-4">-4</option><option value="-5">-5</option></select></div>
+          </div>
+          <div class="mt-4">
+            <span style="font-size:0.75rem; font-weight:bold;">Duración en Turnos (0 = Permanente):</span>
+            <input type="number" id="custom-eff-duration" value="6" min="0" style="border:1px solid #000; text-align:center; font-weight:bold; padding:4px; font-size:0.95rem; height:34px;">
+          </div>
+          <button type="button" class="btn-action clickable touch-target-btn mt-5" style="justify-content:center; padding:10px;" onclick="addCustomEffect()">AÑADIR PERSONALIZADO</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL DE PRE-TIRADA -->
+  <div id="pre-roll-modal" class="modal-overlay" onclick="if(event.target===this) document.getElementById('pre-roll-modal').style.display='none'">
+    <div class="modal-content" style="max-width:320px;"><div class="modal-header"><h3 style="color:white; margin:0;" id="pre-roll-title">TIRADA</h3><button type="button" class="btn-delete touch-target-btn" onclick="document.getElementById('pre-roll-modal').style.display='none'">✕</button></div>
+      <div class="modal-body" style="padding:15px; text-align:center;">
+        <div id="roll-mod-container"><span style="font-family:var(--font-heading); font-size:1.1rem;">Modificador a la tirada:</span><div class="flex justify-center align-center gap-5 mt-5 mb-10"><select id="roll-mod-val" style="width:84px; height:44px; border:2px solid black; text-align:center; font-weight:bold; font-size:1.3rem; appearance:auto; cursor:pointer;"><option value="5">+5</option><option value="4">+4</option><option value="3">+3</option><option value="2">+2</option><option value="1">+1</option><option value="0" selected>0</option><option value="-1">-1</option><option value="-2">-2</option><option value="-3">-3</option><option value="-4">-4</option><option value="-5">-5</option></select></div></div>
+        <div id="roll-spell-container" style="display:none;"><span style="font-family:var(--font-heading); font-size:1.1rem;">Fórmula de dados:</span><div class="flex justify-center align-center gap-5 mt-5 mb-10"><input type="text" id="roll-spell-formula" value="1d6" style="width:200px; height:44px; border:2px solid black; text-align:center; font-weight:bold; font-size:1.15rem;"></div></div>
+        
+        <!-- SECCIÓN DIDÁCTICA DE MORAL -->
+        <div id="roll-morale-container" style="display:none; margin-bottom:10px; text-align:center;">
+          <span style="font-family:var(--font-heading); font-size:0.85rem; font-weight:bold; display:block; margin-bottom:6px;">TIPO DE CHEQUEO:</span>
+          
+          <div class="flex gap-2 justify-center mb-3">
+            <button type="button" id="btn-morale-mode-hireling" class="hp-btn touch-target-btn flex-1" style="font-size:0.75rem; padding:6px 2px; font-weight:bold;" onclick="window.setMoraleMode('hireling')">AYUDANTE</button>
+            <button type="button" id="btn-morale-mode-enemy-known" class="hp-btn touch-target-btn flex-1" style="font-size:0.75rem; padding:6px 2px; font-weight:bold;" onclick="window.setMoraleMode('known')">ENEMIGO</button>
+            <button type="button" id="btn-morale-mode-enemy-hidden" class="hp-btn touch-target-btn flex-1" style="font-size:0.75rem; padding:6px 2px; font-weight:bold;" onclick="window.setMoraleMode('hidden')">OCULTO</button>
+          </div>
+
+          <div id="morale-hireling-box" style="display:block; background:#fafafa; border:1.5px solid #000; padding:6px; font-size:0.82rem;">
+            Moral por Carisma: <b id="morale-car-val" style="font-size:1.1rem;">7</b>
+          </div>
+
+          <div id="morale-known-box" style="display:none; background:#fafafa; border:1.5px solid #000; padding:6px;">
+            <span style="font-size:0.75rem; font-weight:bold; display:block; margin-bottom:4px;">Moral del enemigo (2-12):</span>
+            <input type="number" id="roll-morale-target" min="2" max="12" value="7" style="width:60px; height:32px; border:2px solid #000; text-align:center; font-weight:bold; font-size:1.1rem; background:#fff;">
+          </div>
+
+          <div id="morale-hidden-box" style="display:none; font-size:0.8rem; font-style:italic; background:#eee; border:1px dashed #666; padding:8px;">
+            Tirada ciega: comunica el resultado al DM.
+          </div>
+          <input type="hidden" id="current-morale-mode" value="hireling">
+        </div>
+
+        <button type="button" class="btn-action clickable touch-target-btn" style="width:100%; justify-content:center; font-size:1.3rem; padding:12px; margin-top:10px;" onclick="executeRoll()">LANZAR</button>
+      </div></div>
+  </div>
+  
+  <!-- MODAL DE DIÁLOGO PERSONALIZADO -->
+  <div id="custom-dialog-modal" class="modal-overlay" style="z-index:100002;"><div class="modal-content" style="max-width:320px; text-align:center;"><div class="modal-header" style="justify-content:center;"><h3 style="color:white; margin:0; letter-spacing:1px;" id="dialog-title">AVISO</h3></div><div class="modal-body" style="padding:20px;"><p id="dialog-message" style="font-size:1.1rem; font-family:var(--font-body); margin:0 0 20px 0; line-height:1.4; text-wrap:balance;"></p><div class="flex justify-center gap-10" id="dialog-buttons"></div></div></div></div>
+  
+  <!-- MODAL DE TIENDA -->
+  <div id="shop-modal" class="modal-overlay" onclick="if(event.target===this) closeShop()"><div class="modal-content" style="max-height:85vh;"><div class="modal-header"><h3 style="color:white; margin:0;">TIENDA Y PERTRECHOS (LA MARCA)</h3><button type="button" class="btn-delete touch-target-btn" onclick="closeShop()">✕</button></div><div class="modal-body" id="shop-list" style="padding:10px; overflow-y:auto; flex:1;"></div></div></div>
+  
+  <!-- RESULTADO DE DADOS ANIMADOS -->
+  <div id="dice-result-overlay">
+    <div id="dice-animation-container"></div>
+    <div class="dice-result-panel" id="dice-result-panel">
+      <h3 style="border-bottom:2px solid black; margin-bottom:5px; padding-bottom:3px; font-size:1.3rem;" id="result-title">RESULTADO</h3>
+      <div id="result-breakdown" class="result-text"></div>
+      <div id="result-final" class="result-highlight"></div>
+      <button type="button" class="btn-action touch-target-btn" style="justify-content:center; margin-top:10px; font-size:1.1rem; padding:10px;" onclick="document.getElementById('dice-result-overlay').style.display='none'">ACEPTAR</button>
+    </div>
+  </div>
+
+  <!-- SCRIPTS MODULARES EN ORDEN ESTRICTO -->
+  <script src="rules_data.js"></script>
+  <script src="spells_data.js"></script>
+  <script src="tracker_dice.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

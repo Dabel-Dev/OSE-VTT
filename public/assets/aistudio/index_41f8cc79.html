@@ -1,0 +1,939 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="theme-color" content="#000000">
+  <title>Hoja de Personaje Universal OSE</title>
+  <link rel="icon" type="image/png" href="favicon.png">
+  <link rel="manifest" href="manifest.json">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Oswald:wght@500;700&family=Noto+Serif:ital,wght@0,400;0,700;1,400;1,700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+  <!-- ============================================================ -->
+  <!-- WIZARD OVERLAY                                                 -->
+  <!-- ============================================================ -->
+  <div id="wizard-overlay" style="display:none; position:fixed; top:0; left:0; right:0; bottom:0; background:rgba(224,224,224,0.95); z-index:100000; overflow-y:auto; flex-direction:column; padding:15px; font-family:var(--font-body);">
+    <div style="max-width:420px; width:100%; margin:20px auto; background:#fff; border:3px solid #000; padding:20px; box-shadow:0 10px 25px rgba(0,0,0,0.5);">
+      <div class="title-logo" style="font-size:2rem;">OLD-SCHOOL ESSENTIALS</div>
+      <div class="subtitle-logo" style="margin-bottom:20px;">CREACION DE PERSONAJE</div>
+
+      <!-- STEP 0: MODE CHOICE -->
+      <div id="wiz-step-0" class="flex-col align-center" style="gap:14px;">
+        <div id="wiz-player-mode-choice" class="flex-col align-center" style="display:flex; gap:14px; width:100%;">
+          <p style="text-align:center; font-style:italic; margin:0 0 4px 0;">¿Cómo quieres crear tu personaje?</p>
+          <button type="button" class="wiz-btn-choice" onclick="startGuided()">
+            <span>MODO GUIADO</span>
+            <span style="font-size:0.75rem; font-family:var(--font-body); font-weight:normal; text-transform:none; opacity:0.85;">(Paso a paso)</span>
+          </button>
+          <button type="button" class="wiz-btn-choice" onclick="startDirect()">
+            <span>MODO DIRECTO</span>
+            <span style="font-size:0.75rem; font-family:var(--font-body); font-weight:normal; text-transform:none; opacity:0.85;">(Hoja editable)</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- STEP 1: STATS -->
+      <div id="wiz-step-1" class="flex-col" style="display:none; gap:10px;">
+        <div class="flex align-center justify-between border-bottom pb-2 mb-2">
+          <button type="button" class="btn-action clickable" style="font-size:1.1rem; padding:2px 8px;" onclick="goWizStep(0)">←</button>
+          <h2 class="wiz-title" style="margin:0; border:none; padding:0;">1. CARACTERISTICAS</h2>
+          <div style="width:30px;"></div>
+        </div>
+        <div class="flex justify-between align-center mb-5">
+          <span class="italic" style="font-size:0.85rem;">Genera tus puntuaciones (3-18).</span>
+          <button type="button" class="btn-action clickable" style="font-size:0.9rem;" onclick="randomizeWizStats()">TIRAR 3d6</button>
+        </div>
+        <div class="flex-col gap-5">
+          <div class="stat-row"><div class="stat-box">FUE</div><div class="stat-input"><input type="number" id="wiz-stat-fue" value="10" min="3" max="18" oninput="updateStatColorsWizard()"></div><div class="stat-bonus-slot" id="wiz-bonus-fue"></div><div class="stat-desc">Ataque/dano cuerpo a cuerpo</div></div>
+          <div class="stat-row"><div class="stat-box">INT</div><div class="stat-input"><input type="number" id="wiz-stat-int" value="10" min="3" max="18" oninput="updateStatColorsWizard()"></div><div class="stat-bonus-slot" id="wiz-bonus-int"></div><div class="stat-desc">Idiomas y alfabetizacion</div></div>
+          <div class="stat-row"><div class="stat-box">SAB</div><div class="stat-input"><input type="number" id="wiz-stat-sab" value="10" min="3" max="18" oninput="updateStatColorsWizard()"></div><div class="stat-bonus-slot" id="wiz-bonus-sab"></div><div class="stat-desc">Salvacion vs magia</div></div>
+          <div class="stat-row"><div class="stat-box">DES</div><div class="stat-input"><input type="number" id="wiz-stat-des" value="10" min="3" max="18" oninput="updateStatColorsWizard()"></div><div class="stat-bonus-slot" id="wiz-bonus-des"></div><div class="stat-desc">Ataque a distancia y CA</div></div>
+          <div class="stat-row"><div class="stat-box">CON</div><div class="stat-input"><input type="number" id="wiz-stat-con" value="10" min="3" max="18" oninput="updateStatColorsWizard()"></div><div class="stat-bonus-slot" id="wiz-bonus-con"></div><div class="stat-desc">Puntos de golpe</div></div>
+          <div class="stat-row"><div class="stat-box">CAR</div><div class="stat-input"><input type="number" id="wiz-stat-car" value="10" min="3" max="18" oninput="updateStatColorsWizard()"></div><div class="stat-bonus-slot" id="wiz-bonus-car"></div><div class="stat-desc">Reacciones y lealtad</div></div>
+        </div>
+        <button type="button" class="btn-rest mt-10" style="padding:10px; font-size:1.1rem; justify-content:center;" onclick="acceptWizStats()">CONTINUAR</button>
+      </div>
+
+      <!-- STEP 2: CLASS -->
+      <div id="wiz-step-2" class="flex-col" style="display:none; gap:10px;">
+        <div class="flex align-center justify-between border-bottom pb-2 mb-2">
+          <button type="button" class="btn-action clickable" style="font-size:1.1rem; padding:2px 8px;" onclick="goWizStep(1)">←</button>
+          <h2 class="wiz-title" style="margin:0; border:none; padding:0;">2. CLASE Y ALINEAMIENTO</h2>
+          <div style="width:30px;"></div>
+        </div>
+        <p class="italic text-center" style="margin:0 0 6px 0;">Elige tu clase y alineamiento.</p>
+        <div class="flex-col gap-5 mb-5">
+          <span style="font-size:0.8rem; font-weight:bold; font-family:var(--font-heading);">CLASE:</span>
+          <select id="wiz-class" style="border:2px solid black; padding:6px; font-size:1.1rem; background:#f4f4f4; width:100%;"></select>
+        </div>
+        <div class="flex-col gap-5 mb-5">
+          <span style="font-size:0.8rem; font-weight:bold; font-family:var(--font-heading);">ALINEAMIENTO:</span>
+          <select id="wiz-align" style="border:2px solid black; padding:6px; font-size:1.1rem; background:#f4f4f4; width:100%;">
+            <option value="Legal">Legal</option>
+            <option value="Neutral" selected>Neutral</option>
+            <option value="Caótico">Caótico</option>
+          </select>
+        </div>
+        <button type="button" class="btn-rest mt-10" style="padding:10px; font-size:1.1rem; justify-content:center;" onclick="acceptWizClass()">CONTINUAR</button>
+      </div>
+
+      <!-- STEP 2b: IDIOMAS -->
+      <div id="wiz-step-lang" class="flex-col" style="display:none; gap:10px;">
+        <div class="flex align-center justify-between border-bottom pb-2 mb-2">
+          <button type="button" class="btn-action clickable" style="font-size:1.1rem; padding:2px 8px;" onclick="goWizStep(2)">←</button>
+          <h2 class="wiz-title" style="margin:0; border:none; padding:0;">3. IDIOMAS</h2>
+          <div style="width:30px;"></div>
+        </div>
+        <div id="wiz-lang-status" class="trait-badge" style="text-align:center; padding:6px; font-size:0.9rem; margin:0; background:#000; color:#fff;"></div>
+        <p class="italic text-center" id="wiz-lang-desc" style="font-size:0.85rem; margin:0;"></p>
+        <div id="wiz-lang-list" class="flex-col gap-5" style="max-height:220px; overflow-y:auto; border:1px solid #000; padding:6px; background:#fafafa;"></div>
+        <button type="button" class="btn-rest mt-5" style="padding:10px; font-size:1.1rem; justify-content:center;" onclick="acceptWizLanguages()">CONTINUAR</button>
+      </div>
+
+      <!-- STEP 3: HP -->
+      <div id="wiz-step-3" class="flex-col" style="display:none; gap:10px;">
+        <div class="flex align-center justify-between border-bottom pb-2 mb-2">
+          <button type="button" class="btn-action clickable" style="font-size:1.1rem; padding:2px 8px;" onclick="renderWizLanguages()">←</button>
+          <h2 class="wiz-title" style="margin:0; border:none; padding:0;">4. PUNTOS DE GOLPE</h2>
+          <div style="width:30px;"></div>
+        </div>
+        <p class="italic text-center" id="wiz-hp-info" style="margin:0 0 5px 0; font-size:0.85rem;"></p>
+        <div class="flex-col align-center gap-8 mt-5 mb-5" style="background:#fafafa; border:2px solid #000; padding:12px; border-radius:2px; width:100%;">
+          <div class="flex align-center justify-center gap-8 flex-wrap" style="width:100%;">
+            <button type="button" id="wiz-hp-die-chip" class="clickable btn-action" onclick="rollWizHP()" style="padding:8px 12px; font-size:0.95rem; font-family:var(--font-heading); background:#000; color:#fff;">
+              <span id="wiz-hp-die-label">TIRAR 1d8</span>
+            </button>
+            <span style="font-size:1.3rem; font-weight:bold;">+</span>
+            <span id="wiz-chip-con" class="trait-badge" style="margin:0; font-size:0.95rem; padding:7px 10px; background:#000; color:#fff;">CON: +0</span>
+          </div>
+          <div class="flex-col align-center mt-5" style="width:100%;">
+            <span style="font-size:0.75rem; font-weight:bold; text-transform:uppercase; margin-bottom:4px;">Puntos de Golpe Totales</span>
+            <div class="flex align-center justify-center border" style="background:#fff; padding:4px 8px; max-width:180px; width:100%;">
+              <div class="stat-box" style="height:44px; width:40px; font-size:1.2rem; margin-right:8px;">PG</div>
+              <div style="width:65px; height:44px;">
+                <input type="number" id="wiz-hp-val" readonly placeholder="0" style="font-size:1.8rem; text-align:center; height:100%; font-weight:bold; border:none; border-bottom:2px solid var(--border-color); background:transparent; padding:0;">
+              </div>
+            </div>
+          </div>
+          <div class="flex align-center justify-center gap-5 mt-5 flex-wrap" style="border-top:1px dashed #ccc; padding-top:8px; width:100%;">
+             <span style="font-size:0.78rem; font-style:italic;">O introduce el dado:</span>
+             <input type="number" id="wiz-hp-die" min="1" max="8" placeholder="—" oninput="calcWizHPTotal()" style="border:2px solid black; text-align:center; font-size:1.1rem; font-weight:bold; width:45px; height:30px; background:#fff;">
+          </div>
+        </div>
+        <button type="button" class="btn-rest mt-5" style="padding:10px; font-size:1.1rem; justify-content:center;" onclick="acceptWizHP()">CONTINUAR</button>
+      </div>
+
+      <!-- STEP 4: GOLD -->
+      <div id="wiz-step-4" class="flex-col" style="display:none; gap:10px;">
+        <div class="flex align-center justify-between border-bottom pb-2 mb-2">
+          <button type="button" class="btn-action clickable" style="font-size:1.1rem; padding:2px 8px;" onclick="goWizStep(3)">←</button>
+          <h2 class="wiz-title" style="margin:0; border:none; padding:0;">5. ORO INICIAL</h2>
+          <div style="width:30px;"></div>
+        </div>
+        <p class="italic text-center" style="margin:0;">Tira 3d6 x 10 para determinar tu oro inicial (mo).</p>
+        <div class="flex gap-10 align-center mt-10 mb-10">
+           <button type="button" class="btn-action clickable" style="padding:12px; font-size:1.1rem;" onclick="rollWizGold()">TIRAR ORO</button>
+           <input type="number" id="wiz-gold-val" placeholder="mo" style="border:2px solid black; text-align:center; font-size:1.8rem; font-weight:bold; height:50px; flex:1;">
+        </div>
+        <button type="button" class="btn-rest" style="padding:10px; font-size:1.1rem; justify-content:center;" onclick="acceptWizGold()">CONTINUAR</button>
+      </div>
+
+      <!-- STEP 5: SHOP -->
+      <div id="wiz-step-5" class="flex-col" style="display:none; gap:10px;">
+        <div class="flex align-center justify-between border-bottom pb-2 mb-2">
+          <button type="button" class="btn-action clickable" style="font-size:1.1rem; padding:2px 8px;" onclick="goWizStep(4)">←</button>
+          <h2 class="wiz-title" style="margin:0; border:none; padding:0;">6. EQUIPO</h2>
+          <div style="width:30px;"></div>
+        </div>
+        <div class="flex justify-between align-center" style="background:#000; color:#fff; padding:8px 12px; border-radius:2px;">
+          <span style="font-family:var(--font-heading); font-size:1.1rem;">ORO DISPONIBLE:</span>
+          <span style="font-family:var(--font-heading); font-size:1.4rem; font-weight:bold;" id="wiz-gold-display">0 mo</span>
+        </div>
+        <div id="wiz-shop-container" style="max-height:350px; overflow-y:auto; border:2px solid #ccc; padding:5px; background:#fafafa;"></div>
+        <div class="mt-5 text-center">
+          <p class="italic" style="font-size:0.8rem; margin:0 0 10px 0;">(Puedes comprar mas adelante desde la ficha)</p>
+          <button type="button" class="btn-rest" style="width:100%; background:#000; color:#fff; padding:12px; font-size:1.2rem; justify-content:center;" onclick="finishWizard()">FINALIZAR Y JUGAR</button>
+        </div>
+      </div>
+
+    </div>
+  </div>
+
+  <!-- ============================================================ -->
+  <!-- HOJA PRINCIPAL                                                 -->
+  <!-- ============================================================ -->
+  <div class="sheet" id="main-sheet" style="display:none;">
+
+    <!-- VISOR PERSISTENTE DE MAPA EN EXPLORACION -->
+    <div id="floating-map-viewport" style="display:none;">
+      <div class="floating-map-header">
+        <span id="floating-map-title">PLANO DE LA ZONA</span>
+        <button type="button" class="btn-delete" style="background:#880000; color:#fff; border:none; cursor:pointer;" onclick="closeExplorationMapViewport()">✕</button>
+      </div>
+      <div class="floating-map-body">
+        <img id="floating-map-img" src="" alt="Plano explorado">
+      </div>
+    </div>
+
+    <!-- VISOR TÁCTICO DE COMBATE -->
+    <div id="combat-tactical-viewport" style="display:none;">
+      <div class="combat-viewport-header">
+        <span>COMBATE — ASALTO EN CURSO</span>
+        <button type="button" class="btn-delete" style="background:#880000; color:#fff; border:none; cursor:pointer;" onclick="PlayerNetwork.cancelCurrentTacticalTurn()">↺</button>
+      </div>
+
+      <div id="combat-turn-indicator" class="combat-turn-indicator" style="display:none;">
+        <div id="combat-turn-state" class="trait-badge" style="background:#555; font-size:0.85rem; padding:4px 10px;">TURNO</div>
+        <span id="combat-turn-detail" style="font-size:0.78rem; font-style:italic;">—</span>
+      </div>
+
+      <div id="tactical-status-info" class="tactical-status-bar" style="background:#555;">TURNO EN ESPERA</div>
+
+      <div id="tactical-grid-board" class="tactical-grid-board"></div>
+
+      <div class="tactical-bottom-bar">
+        <button type="button" class="btn-action clickable" style="background:#1b5e20; color:#fff; font-size:0.9rem; padding:8px 14px; flex:1; justify-content:center;" onclick="PlayerNetwork.confirmFinalizeTacticalTurn()">CONFIRMAR TURNO</button>
+        <button type="button" class="btn-action clickable" style="background:#b71c1c; color:#fff; font-size:0.9rem; padding:8px 14px; flex:1; justify-content:center;" onclick="PlayerNetwork.cancelCurrentTacticalTurn()">CANCELAR</button>
+      </div>
+    </div>
+
+    <!-- HEADER -->
+    <div class="title-logo hide-in-combat">OLD-SCHOOL ESSENTIALS</div>
+    <div class="subtitle-logo hide-in-combat" id="sheet-subtitle">HOJA DE PERSONAJE - GUERRERO</div>
+
+    <div class="header-fields hide-in-combat">
+      <div class="field-box"><div class="field-label">Nombre</div><div class="field-input"><input type="text" id="char-name"></div></div>
+      <div class="field-box"><div class="field-label">Titulo</div><div class="field-input"><input type="text" id="char-title"></div></div>
+      <div class="field-box">
+        <div class="field-label">Clase</div>
+        <div class="field-input">
+          <select id="char-class" onchange="runAutoCalculations(true);">
+            <option value="guerrero" selected>Guerrero</option>
+            <option value="clerigo">Clerigo</option>
+            <option value="enano">Enano</option>
+            <option value="elfo">Elfo</option>
+            <option value="mediano">Mediano</option>
+            <option value="ladron">Ladron</option>
+            <option value="mago">Mago</option>
+          </select>
+        </div>
+      </div>
+      <div class="field-box"><div class="field-label">Raza</div><div class="field-input"><input type="text" id="char-race" value="Humano" readonly style="font-weight:bold;"></div></div>
+      <div class="field-box">
+        <div class="field-label">Nivel</div>
+        <div class="field-input" style="position:relative;">
+          <select id="char-level" onchange="onLevelDropdownChange()" disabled style="width:100%;"></select>
+          <div id="level-lock-overlay" onclick="checkLevelAccess()" style="position:absolute; top:0; left:0; right:0; bottom:0; cursor:pointer; z-index:10;"></div>
+        </div>
+      </div>
+      <div class="field-box"><div class="field-label">Alin.</div><div class="field-input">
+          <select id="char-align" onchange="onAlignmentChange()">
+            <option value="Legal">Legal</option><option value="Neutral" selected>Neutral</option><option value="Caótico">Caótico</option>
+          </select>
+      </div></div>
+    </div>
+
+    <!-- ================= PAGINA 1 ================= -->
+    <div class="print-page-1-grid">
+
+      <!-- COLUMNA IZQUIERDA -->
+      <div class="print-col-left">
+        <div class="hide-in-combat">
+          <div class="flex justify-between align-center mb-5 mt-5">
+            <h2 style="margin:0;">Caracteristicas</h2>
+            <div id="stats-action-container" class="flex gap-5 align-center">
+              <button type="button" id="btn-auto-3d6" class="btn-action clickable" style="font-size:0.85rem;" onclick="randomizeStats()">AUTO 3d6</button>
+              <button type="button" id="btn-accept-stats" class="btn-action clickable" style="font-size:0.85rem; background:#000; color:#fff;" onclick="acceptStats()">ACEPTAR</button>
+            </div>
+            <input type="hidden" id="stats-fixed" value="false">
+          </div>
+          <div class="flex-col">
+            <div class="stat-row"><div class="stat-box clickable" onclick="initRoll('stat', 'stat-fue', 'Fuerza')">FUE</div><div class="stat-input"><input type="number" id="stat-fue" value="10" min="3" max="18" oninput="runAutoCalculations(false)"></div><div class="stat-bonus-slot" id="bonus-fue"></div><div class="stat-desc"><span>Ataque/dano cuerpo a cuerpo, Abrir puertas</span></div></div>
+            <div class="stat-row"><div class="stat-box clickable" onclick="initRoll('stat', 'stat-int', 'Inteligencia')">INT</div><div class="stat-input"><input type="number" id="stat-int" value="10" min="3" max="18" oninput="runAutoCalculations(false)"></div><div class="stat-bonus-slot" id="bonus-int"></div><div class="stat-desc"><span>Idiomas, Alfabetizacion</span></div></div>
+            <div class="stat-row"><div class="stat-box clickable" onclick="initRoll('stat', 'stat-sab', 'Sabiduria')">SAB</div><div class="stat-input"><input type="number" id="stat-sab" value="10" min="3" max="18" oninput="runAutoCalculations(false)"></div><div class="stat-bonus-slot" id="bonus-sab"></div><div class="stat-desc"><span>Salvacion vs magia</span></div></div>
+            <div class="stat-row"><div class="stat-box clickable" onclick="initRoll('stat', 'stat-des', 'Destreza')">DES</div><div class="stat-input"><input type="number" id="stat-des" value="10" min="3" max="18" oninput="runAutoCalculations(false)"></div><div class="stat-bonus-slot" id="bonus-des"></div><div class="stat-desc"><span>Atq. a distancia, CA, Iniciativa</span></div></div>
+            <div class="stat-row"><div class="stat-box clickable" onclick="initRoll('stat', 'stat-con', 'Constitucion')">CON</div><div class="stat-input"><input type="number" id="stat-con" value="10" min="3" max="18" oninput="runAutoCalculations(false)"></div><div class="stat-bonus-slot" id="bonus-con"></div><div class="stat-desc"><span>Puntos de golpe</span></div></div>
+            <div class="stat-row"><div class="stat-box clickable" onclick="initRoll('stat', 'stat-car', 'Carisma')">CAR</div><div class="stat-input"><input type="number" id="stat-car" value="10" min="3" max="18" oninput="runAutoCalculations(false)"></div><div class="stat-bonus-slot" id="bonus-car"></div><div class="stat-desc"><span>Reacciones, Nº Ayudantes, Lealtad</span></div></div>
+            <div style="font-size:0.75rem; font-style:italic; margin-top:2px;" class="bold">Prueba: Tirar &le; valor en 1d20</div>
+          </div>
+        </div>
+
+        <h2>Combate</h2>
+
+        <div id="active-effects-container" style="background:#fafafa; border:2px solid var(--border-color); padding:4px 6px; margin-bottom:6px; border-radius:2px;">
+          <div class="flex justify-between align-center mb-5">
+            <span style="font-family:var(--font-heading); font-weight:bold; font-size:0.85rem;">EFECTOS TEMPORALES:</span>
+            <button type="button" class="btn-action clickable" style="font-size:0.75rem;" onclick="openAddEffectModal()">+ AÑADIR EFECTO</button>
+          </div>
+          <div id="active-effects-list" class="flex flex-wrap gap-5">
+            <span id="no-effects-msg" style="font-size:0.75rem; font-style:italic; color:#666;">Ningun efecto activo</span>
+          </div>
+        </div>
+
+        <!-- BOX PG -->
+        <div class="flex-col border mb-5" style="padding:5px; background:#fafafa;">
+          <div class="flex gap-10 align-center">
+            <div class="stat-box" style="height:55px; width:42px; font-size:1.25rem;">PG</div>
+            <div style="width:65px; height:55px;"><input type="number" id="hp-current" value="0" min="0" oninput="validateHP()" style="font-size:2.2rem; text-align:center; height:100%; font-weight:bold; border-bottom:2px solid var(--border-color);"></div>
+            <div class="flex-col gap-4" style="flex:1;">
+              <div class="flex align-center gap-5"><div class="stat-box clickable" style="height:24px; width:34px; font-size:0.8rem" onclick="healFull()" title="Recuperar todos los PG">Max</div><div class="stat-input" style="height:24px; width:40px;"><input type="number" id="hp-max" value="0" min="0" oninput="validateHP(true)"></div><div class="italic" style="font-size:0.7rem; line-height:1; flex:1">PG max.</div></div>
+              <div class="flex align-center gap-5"><div class="stat-box" style="height:24px; width:34px; font-size:1.1rem">±</div><div class="stat-input" style="height:24px; width:40px;"><input type="text" id="mod-con-hp" readonly style="font-weight:bold;"></div><div class="italic" style="font-size:0.7rem; line-height:1; flex:1">Mod. CON aplicado</div></div>
+            </div>
+          </div>
+          <div class="flex justify-between align-center mt-5" style="border-top:1px solid #ccc; padding-top:4px;">
+            <div class="flex align-center gap-5"><button type="button" class="btn-rest" onclick="restHeal()">DESCANSO</button></div>
+            <div class="flex gap-5">
+              <input type="hidden" id="initial-hp-rolled" value="false">
+              <button type="button" class="hp-btn" onclick="alterHP(-5)">-5</button>
+              <button type="button" class="hp-btn" onclick="alterHP(-1)">-1</button>
+              <button type="button" class="hp-btn" onclick="alterHP(1)">+1</button>
+              <button type="button" class="hp-btn" onclick="alterHP(5)">+5</button>
+              <button type="button" class="hp-btn clickable" onclick="healFull()">MAX</button>
+              <button type="button" id="btn-roll-hp" class="hp-btn clickable" onclick="rollHP()">TIRAR DG</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- BOX CA -->
+        <div class="flex-col border mb-5" style="padding:5px; background:#fafafa;">
+          <div class="flex justify-between align-center mb-5" style="border-bottom:1px solid #ccc; padding-bottom:3px;">
+            <span class="bold" style="font-family:var(--font-heading); font-size:0.85rem;">SISTEMA DE CA:</span>
+            <select id="ac-system" onchange="calculateArmorClass()" style="border:1px solid black; background:white; font-size:0.8rem; padding:1px; width:auto;">
+              <option value="asc" selected>CA Ascendente (CAA)</option><option value="desc">CA Descendente (CAD)</option>
+            </select>
+          </div>
+          <div class="flex gap-10 align-center">
+            <div class="stat-box" style="height:55px; width:42px; font-size:1.25rem;">CA</div>
+            <div style="width:65px; height:55px;"><input type="number" id="combat-ac" value="10" readonly style="font-size:2.2rem; text-align:center; height:100%; font-weight:bold; border-bottom:2px solid var(--border-color);"></div>
+            <div class="flex-col gap-4" style="flex:1;">
+              <div class="flex align-center gap-5"><div class="stat-box" style="height:24px; width:34px; font-size:0.8rem">Sin</div><div class="stat-input" style="height:24px; width:40px;"><input type="number" id="combat-ac-unarmored" value="10" readonly></div><div class="italic" style="font-size:0.7rem; line-height:1; flex:1">Sin armadura</div></div>
+              <div class="flex align-center gap-5"><div class="stat-box" style="height:24px; width:34px; font-size:1.1rem">±</div><div class="stat-input" style="height:24px; width:40px;"><input type="text" id="mod-dex-ac" readonly style="font-weight:bold;"></div><div class="italic" style="font-size:0.7rem; line-height:1; flex:1">Mod. DES a CA</div></div>
+            </div>
+          </div>
+          <div class="flex justify-between align-center mt-5" style="border-top:1px solid #ccc; padding-top:4px;">
+            <div class="flex align-center gap-5" style="flex:1;">
+              <span class="bold" style="font-size:0.75rem; font-family:var(--font-heading);">ARMADURA:</span>
+              <select id="select-armor" onchange="calculateArmorClass()" style="border:1px solid black; background:white; font-size:0.8rem; padding:1px;">
+                <option value="none">Ninguna (CA 10)</option>
+              </select>
+            </div>
+            <label class="flex align-center gap-5" style="cursor:pointer; margin-left:6px;">
+              <span class="bold" id="label-shield-bonus" style="font-size:0.75rem; font-family:var(--font-heading);">ESCUDO (+1):</span>
+              <input type="checkbox" id="check-shield" onchange="calculateArmorClass()" style="width:16px; height:16px;">
+            </label>
+          </div>
+        </div>
+
+        <div class="flex justify-between align-center border mb-5 mt-5 flex-wrap gap-4" style="padding:4px 6px; background:#fafafa;">
+          <div class="flex align-center gap-5 flex-wrap">
+            <span class="bold" style="font-family:var(--font-heading); font-size:1rem;">INICIATIVA:</span>
+            <button type="button" class="btn-action clickable" style="font-size:0.85rem;" onclick="initRoll('initiative', null, 'Iniciativa')">TIRAR 1d6</button>
+            <button type="button" class="btn-action clickable" style="font-size:0.85rem; background:#444;" onclick="initRoll('surprise', null, 'Sorpresa')">SORPRESA (1d6)</button>
+          </div>
+          <label class="flex align-center gap-5" style="cursor:pointer;"><span class="bold" style="font-size:0.75rem;">+ MOD. DES</span><input type="checkbox" id="init-dex-mod" style="width:16px; height:16px;"></label>
+        </div>
+
+        <h2>Tiradas de Ataque</h2>
+        <div class="flex gap-4 mb-4">
+          <div class="flex-col flex" style="flex:1; border:2px solid var(--border-color)"><div class="matrix-header-box clickable" onclick="initRoll('attack', 'melee', 'Ataque Cuerpo a Cuerpo')">C. A C.</div>
+            <select id="melee-weapon-select" style="text-align:center; font-size:0.8rem; border-bottom:1px solid #ccc; padding:1px 0; background:#f9f9f9;">
+              <option value="2">Desarmado (1d2)</option>
+            </select>
+            <input type="text" id="attack-melee" readonly class="clickable" onclick="initRoll('attack', 'melee', 'Ataque Cuerpo a Cuerpo')" style="height:28px; text-align:center; font-size:1.15rem; font-weight:bold;">
+          </div>
+          <div class="flex-col flex" style="flex:1; border:2px solid var(--border-color)"><div class="matrix-header-box clickable" onclick="initRoll('attack', 'missile', 'Ataque a Distancia')">DIST</div>
+            <select id="missile-weapon-select" style="text-align:center; font-size:0.8rem; border-bottom:1px solid #ccc; padding:1px 0; background:#f9f9f9;">
+              <option value="0">Sin armas a distancia (0)</option>
+            </select>
+            <input type="text" id="attack-missile" readonly class="clickable" onclick="initRoll('attack', 'missile', 'Ataque a Distancia')" style="height:28px; text-align:center; font-size:1.15rem; font-weight:bold;">
+          </div>
+          <div class="flex-col flex" style="flex:1; border:2px solid var(--border-color); justify-content:space-between;"><div class="matrix-header-box">BA</div><input type="text" id="attack-ba" readonly style="height:28px; text-align:center; font-size:1.15rem; font-weight:bold; margin-bottom:3px;"></div>
+        </div>
+        <div class="combat-matrix">
+          <div class="matrix-col"><div class="matrix-header-box">9</div><input type="text" id="matrix-9" readonly></div><div class="matrix-col"><div class="matrix-header-box">8</div><input type="text" id="matrix-8" readonly></div>
+          <div class="matrix-col"><div class="matrix-header-box">7</div><input type="text" id="matrix-7" readonly></div><div class="matrix-col"><div class="matrix-header-box">6</div><input type="text" id="matrix-6" readonly></div>
+          <div class="matrix-col"><div class="matrix-header-box">5</div><input type="text" id="matrix-5" readonly></div><div class="matrix-col"><div class="matrix-header-box">4</div><input type="text" id="matrix-4" readonly></div>
+          <div class="matrix-col"><div class="matrix-header-box">3</div><input type="text" id="matrix-3" readonly></div><div class="matrix-col"><div class="matrix-header-box">2</div><input type="text" id="matrix-2" readonly></div>
+          <div class="matrix-col"><div class="matrix-header-box">1</div><input type="text" id="matrix-1" readonly></div><div class="matrix-col"><div class="matrix-header-box">0</div><input type="text" id="matrix-0" readonly></div>
+        </div>
+        <div class="flex justify-between align-center mt-5"><span class="italic" style="font-size:0.75rem;">CAD: Matriz de impacto</span><span style="font-family:var(--font-heading); font-size:1rem; font-weight:bold;">GAC0 <input type="number" id="combat-gac0" readonly style="width:36px; border-bottom:2px solid var(--border-color); text-align:center; font-weight:bold;"></span></div>
+
+        <div class="traits-lang-grid hide-in-combat">
+          <div class="traits-box">
+            <h2 style="margin:0 0 4px 0;">Rasgos de Clase</h2>
+            <div id="trait-guerrero" class="trait-section"><div class="trait-card"><span class="trait-badge">ARMAS/ARMADURAS</span><div style="font-size:0.8rem;">Cualquiera.</div></div></div>
+            <div id="trait-clerigo" class="trait-section" style="display:none;"><div class="trait-card"><span class="trait-badge">MAGIA</span><div style="font-size:0.8rem;">Pide conjuros por oracion.</div></div></div>
+            <div id="trait-enano" class="trait-section" style="display:none;"><div class="trait-card"><span class="trait-badge">ENANO</span><div style="font-size:0.8rem;">Infravision 60'.</div></div></div>
+            <div id="trait-elfo" class="trait-section" style="display:none;"><div class="trait-card"><span class="trait-badge">ELFO</span><div style="font-size:0.8rem;">Inmune a paralisis. Magia arcana.</div></div></div>
+            <div id="trait-mediano" class="trait-section" style="display:none;"><div class="trait-card"><span class="trait-badge">MEDIANO</span><div style="font-size:0.8rem;">+1 a distancia.</div></div></div>
+            <div id="trait-ladron" class="trait-section" style="display:none;"><div class="trait-card"><span class="trait-badge">LADRON</span><div style="font-size:0.8rem;">Solo armadura cuero.</div></div></div>
+            <div id="trait-mago" class="trait-section" style="display:none;"><div class="trait-card"><span class="trait-badge">MAGO</span><div style="font-size:0.8rem;">Ninguna armadura/escudo.</div></div></div>
+          </div>
+
+          <div class="lang-box">
+            <div class="flex justify-between align-center mb-4">
+              <h2 style="margin:0;">Idiomas</h2>
+              <button type="button" id="btn-choose-languages" class="btn-action clickable" style="font-size:0.75rem;" onclick="openLanguageModal()">+ ELEGIR IDIOMAS</button>
+            </div>
+            <div class="flex flex-col gap-4" style="flex:1;">
+              <span id="lang-literacy-badge" class="trait-badge" style="margin:0; font-size:0.75rem; background:#000; color:#fff; align-self:flex-start;">INSTRUIDO</span>
+              <textarea id="char-languages" class="notes-area" style="min-height:55px; font-size:0.88rem; flex:1;" placeholder="Comun, Alineamiento..."></textarea>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- COLUMNA DERECHA -->
+      <div class="print-col-right">
+        <div class="print-portrait-container">
+          <div class="print-portrait-box"></div>
+          <div class="print-portrait-caption">Retrato del personaje</div>
+        </div>
+
+        <h2>Tiradas de Salvacion</h2>
+        <div class="flex-col">
+          <div class="stat-row"><div class="stat-box clickable" onclick="initRoll('save', 'save-m', 'Salvacion Muerte/Veneno')">M</div><div class="stat-input"><input type="number" id="save-m"></div><div class="stat-desc"><span>Muerte, veneno</span></div></div>
+          <div class="stat-row"><div class="stat-box clickable" onclick="initRoll('save', 'save-v', 'Salvacion Varitas', true)">V</div><div class="stat-input"><input type="number" id="save-v"></div><div class="stat-desc"><span>Varitas magicas</span></div></div>
+          <div class="stat-row"><div class="stat-box clickable" onclick="initRoll('save', 'save-p', 'Salvacion Paralisis')">P</div><div class="stat-input"><input type="number" id="save-p"></div><div class="stat-desc"><span>Paralisis, petrificacion</span></div></div>
+          <div class="stat-row"><div class="stat-box clickable" onclick="initRoll('save', 'save-a', 'Salvacion Aliento')">A</div><div class="stat-input"><input type="number" id="save-a"></div><div class="stat-desc"><span>Ataques de aliento</span></div></div>
+          <div class="stat-row"><div class="stat-box clickable" onclick="initRoll('save', 'save-h', 'Salvacion Hechizos', true)">H</div><div class="stat-input"><input type="number" id="save-h"></div><div class="stat-desc"><span>Hechizos, cetros, bastones</span></div></div>
+          <div class="stat-row"><div class="stat-box" style="font-size:1.3rem">±</div><div class="stat-input"><input type="text" id="mod-wis-save" readonly style="font-weight:bold;"></div><div class="stat-desc"><span>Mod. SAB (Varitas/Hechizos)</span></div></div>
+          <div style="font-size:0.75rem; font-style:italic; margin-top:2px;" class="bold">Salvacion: Tirar &ge; valor en 1d20</div>
+        </div>
+
+        <div class="mt-10">
+          <h2>Movimiento</h2>
+          <div class="flex gap-5 mb-4 align-center mov-row"><div class="stat-box" style="height:30px; width:40px; font-size:0.85rem;">Via</div><div class="stat-input" style="height:30px; width:65px;"><input type="text" id="mov-overland" value="24 mi" readonly style="font-weight:bold;"></div><div class="italic" style="font-size:0.75rem; flex:1;">Viaje/Diario</div></div>
+          <div class="flex gap-5 mb-4 align-center mov-row"><div class="stat-box" style="height:30px; width:40px; font-size:0.85rem;">Exp</div><div class="stat-input" style="height:30px; width:65px;"><input type="text" id="mov-exploration" value="120'" readonly style="font-weight:bold;"></div><div class="italic" style="font-size:0.75rem; flex:1;">Exploracion</div></div>
+          <div class="flex gap-5 mb-5 align-center mov-row"><div class="stat-box" style="height:30px; width:40px; font-size:0.85rem;">Enc</div><div class="stat-input" style="height:30px; width:65px;"><input type="text" id="mov-encounter" value="40'" readonly style="font-weight:bold;"></div><div class="italic" style="font-size:0.75rem; flex:1;">Encuentro (asalto)</div></div>
+        </div>
+
+        <div id="sec-general-skills" class="hide-in-combat">
+          <h2>Habilidades de Aventura</h2>
+          <div class="flex-col gap-4">
+            <div class="stat-row adventure-skill-row"><div class="stat-box clickable" style="font-size:1rem; width:32px; height:32px;" onclick="initRoll('skill','skill-rc-val','Recolectar')">RC</div><div class="stat-input input-with-label" style="height:32px; width:52px;"><input type="number" id="skill-rc-val" value="1"><span class="inner-label">-en-6</span></div><div class="stat-desc"><span>Recolectar</span></div></div>
+            <div class="stat-row adventure-skill-row"><div class="stat-box clickable" style="font-size:1rem; width:32px; height:32px;" onclick="initRoll('skill','skill-et-val','Encontrar Trampas')">ET</div><div class="stat-input input-with-label" style="height:32px; width:52px;"><input type="number" id="skill-et-val" value="1"><span class="inner-label">-en-6</span></div><div class="stat-desc"><span>Encontrar trampa</span></div></div>
+            <div class="stat-row adventure-skill-row"><div class="stat-box clickable" style="font-size:1rem; width:32px; height:32px;" onclick="initRoll('skill','skill-cz-val','Cazar')">CZ</div><div class="stat-input input-with-label" style="height:32px; width:52px;"><input type="number" id="skill-cz-val" value="1"><span class="inner-label">-en-6</span></div><div class="stat-desc"><span>Cazar</span></div></div>
+            <div class="stat-row adventure-skill-row"><div class="stat-box clickable" style="font-size:1rem; width:32px; height:32px;" onclick="initRoll('skill','skill-ep-val','Escuchar')">EP</div><div class="stat-input input-with-label" style="height:32px; width:52px;"><input type="number" id="skill-ep-val" value="1"><span class="inner-label">-en-6</span></div><div class="stat-desc"><span>Escuchar puerta</span></div></div>
+            <div class="stat-row adventure-skill-row"><div class="stat-box clickable" style="font-size:1rem; width:32px; height:32px;" onclick="initRoll('skill','skill-aa-val','Abrir')">AA</div><div class="stat-input input-with-label" style="height:32px; width:52px;"><input type="number" id="skill-aa-val" value="2"><span class="inner-label">-en-6</span></div><div class="stat-desc"><span>Abrir puerta</span></div></div>
+            <div class="stat-row adventure-skill-row"><div class="stat-box clickable" style="font-size:1rem; width:32px; height:32px;" onclick="initRoll('skill','skill-es-val','Encontrar Secreta')">ES</div><div class="stat-input input-with-label" style="height:32px; width:52px;"><input type="number" id="skill-es-val" value="1"><span class="inner-label">-en-6</span></div><div class="stat-desc"><span>Puerta secreta</span></div></div>
+          </div>
+        </div>
+
+        <div id="sec-thief" style="display:none;">
+          <h2 class="hide-in-combat">Habilidades de Ladron</h2>
+          <div class="flex-col gap-4">
+            <div class="stat-row hide-in-combat"><div class="stat-box clickable" style="font-size:1rem; width:36px; height:32px;" onclick="initRoll('thief','thief-ac','Abrir Cerraduras')">AC</div><div class="input-percent"><input type="number" id="thief-ac"><span class="percent-symbol">%</span></div><div class="stat-desc"><span>Abrir cerraduras</span></div></div>
+            <div class="stat-row hide-in-combat"><div class="stat-box clickable" style="font-size:1rem; width:36px; height:32px;" onclick="initRoll('thief','thief-et','Encontrar/Retirar Trampas')">ET</div><div class="input-percent"><input type="number" id="thief-et"><span class="percent-symbol">%</span></div><div class="stat-desc"><span>Encontrar trampas</span></div></div>
+            <div class="stat-row hide-in-combat"><div class="stat-box clickable" style="font-size:1rem; width:36px; height:32px;" onclick="initRoll('thief','thief-rb','Robar Bolsillos')">RB</div><div class="input-percent"><input type="number" id="thief-rb"><span class="percent-symbol">%</span></div><div class="stat-desc"><span>Robar bolsillos</span></div></div>
+            <div class="stat-row hide-in-combat"><div class="stat-box clickable" style="font-size:1rem; width:36px; height:32px;" onclick="initRoll('thief','thief-ms','Moverse en Silencio')">MS</div><div class="input-percent"><input type="number" id="thief-ms"><span class="percent-symbol">%</span></div><div class="stat-desc"><span>Moverse en silencio</span></div></div>
+            <div class="stat-row hide-in-combat"><div class="stat-box clickable" style="font-size:1rem; width:36px; height:32px;" onclick="initRoll('thief','thief-es','Esconderse')">ES</div><div class="input-percent"><input type="number" id="thief-es"><span class="percent-symbol">%</span></div><div class="stat-desc"><span>Esconderse</span></div></div>
+            <div class="stat-row hide-in-combat"><div class="stat-box clickable" style="font-size:1rem; width:36px; height:32px;" onclick="initRoll('thief','thief-em','Escalar Muros')">EM</div><div class="input-percent"><input type="number" id="thief-em"><span class="percent-symbol">%</span></div><div class="stat-desc"><span>Escalar muros</span></div></div>
+            <div class="stat-row hide-in-combat"><div class="stat-box clickable" style="font-size:1rem; width:36px; height:32px;" onclick="initRoll('thief','thief-er','Escuchar Ruidos')">ER</div><div class="input-percent"><input type="number" id="thief-er"><span class="percent-symbol">%</span></div><div class="stat-desc"><span>Escuchar ruidos</span></div></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ================= PAGINA 2 ================= -->
+    <div class="page-break hide-in-combat">PAGINA 2: MAGIA, EQUIPO Y EXPERIENCIA</div>
+
+    <div class="print-page-2-grid">
+
+      <div id="sec-turn-undead" style="display:none;">
+        <div class="flex align-center justify-between mb-4"><h2 style="margin:0;">Expulsar Muertos</h2><button type="button" class="btn-action clickable" style="font-size:0.8rem;" onclick="initRoll('turn_undead', null, 'Expulsar Muertos')">TIRAR 2d6</button></div>
+        <table class="turn-table">
+          <tr><th>Esq</th><th>Zom</th><th>Nec</th><th>Esp</th><th>Apa</th><th>Mom</th><th>Alb</th><th>Vam</th></tr>
+          <tr>
+            <td><input type="text" id="turn-1" value="7" readonly></td><td><input type="text" id="turn-2" value="9" readonly></td><td><input type="text" id="turn-3" value="11" readonly></td><td><input type="text" id="turn-4" value="—" readonly></td>
+            <td><input type="text" id="turn-5" value="—" readonly></td><td><input type="text" id="turn-6" value="—" readonly></td><td><input type="text" id="turn-7" value="—" readonly></td><td><input type="text" id="turn-8" value="—" readonly></td>
+          </tr>
+        </table>
+      </div>
+
+      <div id="sec-arcane-spells" style="display:none;">
+        <h2>Magia Arcana</h2>
+        <div class="spell-slots-grid">
+          <div class="slot-card"><div class="slot-header">NV 1</div><input type="number" id="arcane-slot-1" placeholder="0"></div><div class="slot-card"><div class="slot-header">NV 2</div><input type="number" id="arcane-slot-2" placeholder="0"></div>
+          <div class="slot-card"><div class="slot-header">NV 3</div><input type="number" id="arcane-slot-3" placeholder="0"></div><div class="slot-card"><div class="slot-header">NV 4</div><input type="number" id="arcane-slot-4" placeholder="0"></div>
+          <div class="slot-card"><div class="slot-header">NV 5</div><input type="number" id="arcane-slot-5" placeholder="0"></div><div class="slot-card" id="slot-card-arcane-6"><div class="slot-header">NV 6</div><input type="number" id="arcane-slot-6" placeholder="0"></div>
+        </div>
+        <div class="spell-level-block"><div class="spell-level-header"><h3>Nivel 1</h3><button type="button" class="btn-action" onclick="openSpellModal('mago',1)">+ Anadir</button></div><div id="arcane-list-1" class="flex-col gap-4"></div></div>
+        <div class="spell-level-block"><div class="spell-level-header"><h3>Nivel 2</h3><button type="button" class="btn-action" onclick="openSpellModal('mago',2)">+ Anadir</button></div><div id="arcane-list-2" class="flex-col gap-4"></div></div>
+        <div class="spell-level-block"><div class="spell-level-header"><h3>Nivel 3</h3><button type="button" class="btn-action" onclick="openSpellModal('mago',3)">+ Anadir</button></div><div id="arcane-list-3" class="flex-col gap-4"></div></div>
+        <div class="spell-level-block"><div class="spell-level-header"><h3>Nivel 4</h3><button type="button" class="btn-action" onclick="openSpellModal('mago',4)">+ Anadir</button></div><div id="arcane-list-4" class="flex-col gap-4"></div></div>
+        <div class="spell-level-block"><div class="spell-level-header"><h3>Nivel 5</h3><button type="button" class="btn-action" onclick="openSpellModal('mago',5)">+ Anadir</button></div><div id="arcane-list-5" class="flex-col gap-4"></div></div>
+        <div class="spell-level-block" id="block-arcane-6"><div class="spell-level-header"><h3>Nivel 6</h3><button type="button" class="btn-action" onclick="openSpellModal('mago',6)">+ Anadir</button></div><div id="arcane-list-6" class="flex-col gap-4"></div></div>
+      </div>
+
+      <div id="sec-divine-spells" style="display:none;">
+        <h2>Magia Divina</h2>
+        <div class="spell-slots-grid" style="grid-template-columns:repeat(5, 1fr);">
+          <div class="slot-card"><div class="slot-header">NV 1</div><input type="number" id="divine-slot-1" placeholder="0"></div><div class="slot-card"><div class="slot-header">NV 2</div><input type="number" id="divine-slot-2" placeholder="0"></div>
+          <div class="slot-card"><div class="slot-header">NV 3</div><input type="number" id="divine-slot-3" placeholder="0"></div><div class="slot-card"><div class="slot-header">NV 4</div><input type="number" id="divine-slot-4" placeholder="0"></div>
+          <div class="slot-card"><div class="slot-header">NV 5</div><input type="number" id="divine-slot-5" placeholder="0"></div>
+        </div>
+        <div class="spell-level-block"><div class="spell-level-header"><h3>Nivel 1</h3><button type="button" class="btn-action" onclick="openSpellModal('clerigo',1)">+ Anadir</button></div><div id="divine-list-1" class="flex-col gap-4"></div></div>
+        <div class="spell-level-block"><div class="spell-level-header"><h3>Nivel 2</h3><button type="button" class="btn-action" onclick="openSpellModal('clerigo',2)">+ Anadir</button></div><div id="divine-list-2" class="flex-col gap-4"></div></div>
+        <div class="spell-level-block"><div class="spell-level-header"><h3>Nivel 3</h3><button type="button" class="btn-action" onclick="openSpellModal('clerigo',3)">+ Anadir</button></div><div id="divine-list-3" class="flex-col gap-4"></div></div>
+        <div class="spell-level-block"><div class="spell-level-header"><h3>Nivel 4</h3><button type="button" class="btn-action" onclick="openSpellModal('clerigo',4)">+ Anadir</button></div><div id="divine-list-4" class="flex-col gap-4"></div></div>
+        <div class="spell-level-block"><div class="spell-level-header"><h3>Nivel 5</h3><button type="button" class="btn-action" onclick="openSpellModal('clerigo',5)">+ Anadir</button></div><div id="divine-list-5" class="flex-col gap-4"></div></div>
+      </div>
+
+      <h2>Sobrecarga y Peso Total</h2>
+      <div class="encumbrance-bar">
+        <div class="enc-bracket active" id="bracket-120">0-400 mo<br><b>120' (40')</b></div><div class="enc-bracket" id="bracket-90">401-600 mo<br><b>90' (30')</b></div>
+        <div class="enc-bracket" id="bracket-60">601-800 mo<br><b>60' (20')</b></div><div class="enc-bracket" id="bracket-30">801-1600 mo<br><b>30' (10')</b></div>
+      </div>
+      <div class="flex justify-between align-center border mt-4" style="padding:4px 6px; background:#fafafa;">
+        <span style="font-family:var(--font-heading); font-size:1rem; font-weight:bold;">PESO TOTAL:</span><span style="font-family:var(--font-heading); font-size:1.15rem; font-weight:bold;" id="total-weight-display">0 mo</span>
+      </div>
+
+      <div class="flex justify-between align-center mt-5 hide-in-combat">
+        <h3 style="margin:0;">Tesoro</h3>
+        <input type="hidden" id="initial-gold-rolled" value="false">
+        <button type="button" id="btn-initial-gold" class="btn-action clickable" style="font-size:0.75rem;" onclick="rollInitialGold()">ORO INICIAL (3d6x10)</button>
+      </div>
+
+      <div class="grid hide-in-combat" style="grid-template-columns: repeat(5, 1fr); gap:3px; margin-top:3px; display: grid; align-items: stretch;">
+        <div class="border text-center flex-col justify-between" style="padding:4px 2px;"><span style="font-size:0.65rem; font-weight:bold;">Plat (mp)</span><input type="number" id="coin-mp" value="0" placeholder="0" oninput="calculateEncumbrance()" style="text-align:center; font-size:1.05rem; font-weight:bold; width:100%;"></div>
+        <div class="border text-center flex-col justify-between" style="padding:4px 2px;"><span style="font-size:0.65rem; font-weight:bold;">Oro (mo)</span><input type="number" id="coin-mo" value="0" placeholder="0" oninput="calculateEncumbrance()" style="text-align:center; font-size:1.05rem; font-weight:bold; width:100%;"></div>
+        <div class="border text-center flex-col justify-between" style="padding:4px 2px;"><span style="font-size:0.65rem; font-weight:bold;">Elec (me)</span><input type="number" id="coin-me" value="0" placeholder="0" oninput="calculateEncumbrance()" style="text-align:center; font-size:1.05rem; font-weight:bold; width:100%;"></div>
+        <div class="border text-center flex-col justify-between" style="padding:4px 2px;"><span style="font-size:0.65rem; font-weight:bold;">Plata (ml)</span><input type="number" id="coin-ml" value="0" placeholder="0" oninput="calculateEncumbrance()" style="text-align:center; font-size:1.05rem; font-weight:bold; width:100%;"></div>
+        <div class="border text-center flex-col justify-between" style="padding:4px 2px;"><span style="font-size:0.65rem; font-weight:bold;">Cobre (mc)</span><input type="number" id="coin-mc" value="0" placeholder="0" oninput="calculateEncumbrance()" style="text-align:center; font-size:1.05rem; font-weight:bold; width:100%;"></div>
+      </div>
+
+      <div class="flex justify-between align-center mt-5">
+        <h3>Inventario y Equipo</h3>
+        <div class="flex gap-4">
+          <button type="button" id="btn-transfer-inline" class="btn-transfer-inline" onclick="PlayerNetwork.openTransferModal()">TRASPASAR</button>
+          <button type="button" class="btn-action" onclick="openShop()">+ Tienda</button>
+          <button type="button" class="btn-action" onclick="addEquipmentRow('', 0)">+ Anadir Objeto</button>
+        </div>
+      </div>
+
+      <div class="border mt-4" style="padding:5px;">
+        <div class="flex justify-between italic" style="font-size:0.75rem; border-bottom:1px solid black; padding-bottom:2px;"><span>Descripcion del objeto</span><span style="width:60px; text-align:center;">Peso (mo)</span></div>
+        <div id="equipment-items-list" class="flex-col gap-4 mt-4"></div>
+      </div>
+
+      <div class="mt-5 border hide-in-combat" style="padding:6px; background:#fafafa;" id="sec-time-tracker">
+        <div class="flex justify-between align-center mb-5" style="border-bottom:1px solid #aaa; padding-bottom:3px;">
+          <h3 style="margin:0;">Reloj de Exploracion</h3>
+          <div class="flex align-center gap-5">
+            <span id="time-phase-container"></span>
+            <span id="time-phase-label" style="font-family:var(--font-heading); font-size:0.8rem; font-weight:bold;">MAÑANA</span>
+          </div>
+        </div>
+
+        <div class="flex align-center gap-8 mb-5">
+          <div class="flex-col"><span class="italic" style="font-size:0.7rem;">Dia</span><input type="number" id="time-day" value="1" min="1" onchange="autoSave()" style="width:45px; font-weight:bold; border:2px solid black; background:#fff; text-align:center; height:28px;"></div>
+          <div class="flex-col"><span class="italic" style="font-size:0.7rem;">Hora</span><input type="time" id="time-clock" value="08:00" onchange="onManualTimeChange()" style="width:80px; font-family:var(--font-heading); font-weight:bold; border:2px solid black; background:#fff; text-align:center; height:28px;"></div>
+          <div class="flex-col" style="flex:1;">
+            <span class="italic" style="font-size:0.7rem;">Avanzar Tiempo</span>
+            <div class="flex gap-4">
+              <button type="button" class="hp-btn flex-1" style="padding:0; font-size:0.75rem; height:28px;" onclick="advanceTurnAction('explore')">+1 TURNO</button>
+              <button type="button" class="hp-btn flex-1" style="padding:0; font-size:0.75rem; height:28px;" onclick="advanceTurnAction('rest')">DESCANSO</button>
+              <button type="button" class="hp-btn flex-1" style="padding:0; font-size:0.75rem; height:28px;" onclick="advanceTurnAction('hour')">+1 HORA</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="turn-boxes-grid" id="main-turn-boxes">
+          <div class="turn-box-item" id="tbox-1">1</div>
+          <div class="turn-box-item" id="tbox-2">2</div>
+          <div class="turn-box-item" id="tbox-3">3</div>
+          <div class="turn-box-item" id="tbox-4">4</div>
+          <div class="turn-box-item" id="tbox-5">5</div>
+          <div class="turn-box-item rest-box" id="tbox-6">! 6</div>
+        </div>
+      </div>
+
+      <div class="hide-in-combat">
+        <h2 class="mt-5">Otras Notas y Aventuras</h2>
+        <div class="box-container"><textarea class="notes-area" id="notes-main" style="min-height:95px;" placeholder="Notas..."></textarea></div>
+      </div>
+
+      <div class="mt-5 border hide-in-combat" style="padding:6px;">
+        <div class="flex justify-between align-center mb-5" style="border-bottom:1px solid #aaa; padding-bottom:3px;">
+          <h3 style="margin:0;">Experiencia</h3><span class="trait-badge" style="margin:0; font-size:0.75rem;" id="xp-mod-badge">BONO PX: +0%</span>
+        </div>
+        <div class="flex align-center gap-5 mb-5">
+          <div class="flex-col" style="flex:1;"><span class="italic" style="font-size:0.7rem;">PX a cobrar</span>
+            <div class="flex align-center gap-4">
+              <input type="number" id="xp-session" placeholder="0" style="font-size:1.1rem; font-weight:bold; border:2px solid var(--border-color); text-align:center; height:30px;">
+              <button type="button" class="hp-btn" style="height:30px; width:50px; font-size:0.75rem; padding:0;" onclick="manualApplySessionXP()">COBRAR</button>
+            </div>
+          </div>
+          <div class="flex-col" style="flex:1;"><span class="italic" style="font-size:0.7rem;">PX Totales</span><input type="number" id="char-xp" placeholder="PX" onchange="validateXP()" style="font-size:1.15rem; font-weight:bold; border:2px solid var(--border-color); text-align:center; height:30px;"></div>
+        </div>
+        <div class="flex align-center gap-5">
+          <div class="stat-box" style="height:30px; width:45px; font-size:0.9rem">Sig.</div>
+          <div class="stat-input" style="flex:1; height:30px;"><input type="text" id="xp-next-level" readonly style="font-size:1rem; font-weight:bold;"></div>
+          <button type="button" class="hp-btn clickable" style="font-size:0.8rem; height:30px; padding:0 6px;" onclick="levelUp()">+LVL</button>
+        </div>
+      </div>
+
+      <div class="bottom-actions-container">
+        <div class="action-btn-grid hide-in-combat">
+          <button type="button" class="btn-rest" style="background:#000; justify-content:center;" onclick="openExportModal()">EXPORTAR FICHA</button>
+          <button type="button" class="btn-rest" style="background:#444; justify-content:center;" onclick="document.getElementById('import-file').click()">IMPORTAR FICHA</button>
+          <input type="file" id="import-file" style="display:none;" accept=".json" onchange="importData(event)">
+        </div>
+
+        <div class="flex justify-center align-center gap-10 mt-4" style="width:100%;">
+          <button type="button" class="btn-rest hide-in-combat" style="background:#000; padding:6px 16px; margin:0;" onclick="openSettingsModal()">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"/></svg>
+            <span>AJUSTES</span>
+          </button>
+
+          <button type="button" id="btn-connect-table" class="btn-plug" onclick="PlayerNetwork.promptConnection()" title="Conectar a la Mesa">
+            <svg viewBox="0 0 24 24"><path d="M8 2v4M16 2v4M6 6h12l-1 5a5 5 0 0 1-10 0L6 6z"/><path d="M12 16v6"/></svg>
+          </button>
+        </div>
+
+        <div class="flex justify-center mt-4 hide-in-combat" style="width: 100%;">
+          <button type="button" class="btn-rest btn-danger" style="padding:4px 12px; font-size:0.75rem;" onclick="resetSheetToPlayerMode()">NUEVA FICHA (BORRAR)</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- FAB -->
+  <div class="fab-container" id="fab-container">
+    <button type="button" class="fab-btn" id="fab-dice" onclick="openFreeDiceModal()" title="Lanzador Libre de Dados">
+      <svg viewBox="0 0 24 24">
+        <polygon points="12 2 21 7 21 17 12 22 3 17 3 7" />
+        <polygon points="12 6.5 18.5 15 5.5 15" />
+        <line x1="12" y1="2" x2="12" y2="6.5" />
+        <line x1="21" y1="7" x2="18.5" y2="15" />
+        <line x1="21" y1="17" x2="18.5" y2="15" />
+        <line x1="12" y1="22" x2="18.5" y2="15" />
+        <line x1="12" y1="22" x2="5.5" y2="15" />
+        <line x1="3" y1="17" x2="5.5" y2="15" />
+        <line x1="3" y1="7" x2="5.5" y2="15" />
+        <line x1="12" y1="6.5" x2="21" y2="7" />
+        <line x1="12" y1="6.5" x2="3" y2="7" />
+      </svg>
+    </button>
+    <button type="button" class="fab-btn" id="fab-hourglass" onclick="onHourglassFABClick()" title="Avanzar 1 Turno">
+      <svg viewBox="0 0 24 24"><path d="M5 2h14v3l-5 5 5 5v3H5v-3l5-5-5-5V2z"/><line x1="7" y1="2" x2="17" y2="2"/><line x1="7" y1="22" x2="17" y2="22"/><line x1="10" y1="14" x2="14" y2="14"/></svg>
+    </button>
+  </div>
+
+  <!-- ============================================================ -->
+  <!-- MODALES                                                        -->
+  <!-- ============================================================ -->
+
+  <!-- MODAL: DECLARACIÓN DE INTENCIÓN (COMBATE) -->
+  <div id="player-intent-modal" class="modal-overlay" style="z-index:100050;" onclick="if(event.target===this) return;">
+    <div class="modal-content" style="max-width:400px;">
+      <div class="modal-header">
+        <h3 style="color:#fff; margin:0;">DECLARAR INTENCIÓN</h3>
+        <span class="trait-badge" style="background:#856404; font-size:0.7rem;">ASALTO</span>
+      </div>
+      <div class="modal-body" style="padding:12px;">
+        <p class="italic text-muted" style="font-size:0.85rem; margin:0 0 10px 0;">¿Qué hará tu personaje este asalto? (Se resuelve después de la iniciativa)</p>
+
+        <div class="player-intent-option" onclick="PlayerNetwork.selectIntent('attack')">
+          <div class="player-intent-btn">ATAQUE NORMAL</div>
+          <div class="player-intent-desc">Atacar cuerpo a cuerpo o a distancia. Puedes moverte y atacar.</div>
+        </div>
+        <div class="player-intent-option" onclick="PlayerNetwork.selectIntent('cast_spell')">
+          <div class="player-intent-btn">LANZAR CONJURO</div>
+          <div class="player-intent-desc">Eliges el conjuro ahora. NO podrás moverte este asalto. Si eres atacado con éxito antes de tu turno, el conjuro se pierde.</div>
+        </div>
+        <div class="player-intent-option" onclick="PlayerNetwork.selectIntent('retreat')">
+          <div class="player-intent-btn">RETIRADA DEFENSIVA</div>
+          <div class="player-intent-desc">Te mueves hasta la mitad de tu movimiento. No atacas. No provocas ataque con bonificación.</div>
+        </div>
+        <div class="player-intent-option" onclick="PlayerNetwork.selectIntent('flee')">
+          <div class="player-intent-btn">HUIDA</div>
+          <div class="player-intent-desc">Huyes a velocidad completa. No atacas. Los enemigos trabados en CaC te atacan con +2 y sin escudo.</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: ELECCIÓN DE CONJURO A PREPARAR -->
+  <div id="player-prep-spell-modal" class="modal-overlay" style="z-index:100051;" onclick="if(event.target===this) PlayerNetwork.closePrepSpellModal();">
+    <div class="modal-content" style="max-width:400px; max-height:85vh;">
+      <div class="modal-header">
+        <h3 style="color:#fff; margin:0;">ELEGIR CONJURO</h3>
+        <button type="button" class="btn-delete" onclick="PlayerNetwork.closePrepSpellModal()">✕</button>
+      </div>
+      <div class="modal-body" id="player-prep-spell-list" style="padding:10px; overflow-y:auto;">
+        <div class="italic text-muted" style="padding:10px;">Cargando conjuros...</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: BANNER DE INICIATIVA -->
+  <div id="initiative-banner-modal" class="initiative-banner-modal" style="z-index:100060;" onclick="this.style.display='none'">
+    <div class="initiative-banner-box">
+      <div id="initiative-banner-title" class="initiative-title-win">¡HABÉIS GANADO LA INICIATIVA!</div>
+      <div id="initiative-banner-rolls" style="font-size:1rem; margin:10px 0; font-weight:bold;">—</div>
+      <div id="initiative-banner-desc" class="italic text-muted" style="font-size:0.85rem;"></div>
+    </div>
+  </div>
+
+  <!-- MODAL: TRANSFER -->
+  <div id="transfer-modal" class="modal-overlay" onclick="if(event.target===this) document.getElementById('transfer-modal').style.display='none'">
+    <div class="modal-content" style="max-width:360px;">
+      <div class="modal-header">
+        <h3 style="color:white; margin:0;">TRANSFERIR</h3>
+        <button type="button" class="btn-delete" onclick="document.getElementById('transfer-modal').style.display='none'">✕</button>
+      </div>
+      <div class="modal-body" id="transfer-modal-body" style="padding:15px; text-align:left;"></div>
+    </div>
+  </div>
+
+  <!-- MODAL: TURNO REGISTRADO -->
+  <div id="turn-alert-modal" class="modal-overlay" style="z-index:100003;" onclick="if(event.target===this) closeTurnAlert()">
+    <div class="modal-content" style="max-width:340px; text-align:center;">
+      <div class="modal-header" style="justify-content:center;">
+        <h3 style="color:white; margin:0;">TURNO REGISTRADO (+10 MIN)</h3>
+      </div>
+      <div class="modal-body" style="padding:15px; gap:8px;">
+        <div class="flex justify-between align-center border" style="padding:4px 8px; background:#fafafa;">
+          <span style="font-family:var(--font-heading); font-size:1.05rem; font-weight:bold;" id="alert-time-display"></span>
+          <div class="flex align-center gap-4" id="alert-phase-container"></div>
+        </div>
+        <div class="turn-boxes-grid" id="alert-turn-boxes">
+          <div class="turn-box-item" id="atbox-1">1</div>
+          <div class="turn-box-item" id="atbox-2">2</div>
+          <div class="turn-box-item" id="atbox-3">3</div>
+          <div class="turn-box-item" id="atbox-4">4</div>
+          <div class="turn-box-item" id="atbox-5">5</div>
+          <div class="turn-box-item rest-box" id="atbox-6">! 6</div>
+        </div>
+        <div id="alert-lights-status" style="font-size:0.8rem; text-align:left; padding:4px 6px; border:1px solid #ccc; background:#fff;"></div>
+        <div id="alert-messages-list" class="flex-col gap-4 mt-4"></div>
+        <div class="flex gap-4 mt-5 flex-wrap">
+          <button type="button" class="btn-action clickable" style="flex:1; padding:8px; font-size:0.8rem; background:#fff; color:#000; border:2px solid #000;" onclick="applyShortRestFromAlert()">DESCANSO (10 MIN)</button>
+          <button type="button" class="btn-action clickable" style="flex:1; padding:8px; font-size:0.9rem; background:#000; color:#fff;" onclick="closeTurnAlert()">ACEPTAR</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: SETTINGS -->
+  <div id="settings-modal" class="modal-overlay" onclick="if(event.target===this) closeSettingsModal()">
+    <div class="modal-content" style="max-width:360px;">
+      <div class="modal-header">
+        <h3 style="color:white; margin:0;">AJUSTES</h3>
+        <button type="button" class="btn-delete" onclick="closeSettingsModal()">✕</button>
+      </div>
+      <div class="modal-body" style="padding:15px; gap:10px; text-align:left;">
+        <div>
+          <span style="font-family:var(--font-heading); font-size:0.85rem; font-weight:bold;">MODO DEL TRACKER:</span>
+          <select id="cfg-tracker-mode" style="border:2px solid black; padding:4px; font-size:0.9rem;">
+            <option value="floating" selected>Boton flotante</option>
+            <option value="fixed">Panel fijo</option>
+            <option value="both">Panel y Boton</option>
+            <option value="disabled">Desactivado</option>
+          </select>
+        </div>
+        <div>
+          <span style="font-family:var(--font-heading); font-size:0.85rem; font-weight:bold;">FRECUENCIA DE ENCUENTROS:</span>
+          <select id="cfg-encounter-freq" style="border:2px solid black; padding:4px; font-size:0.9rem;">
+            <option value="1">Cada 1 turno</option>
+            <option value="2" selected>Cada 2 turnos</option>
+            <option value="3">Cada 3 turnos</option>
+            <option value="4">Cada 4 turnos</option>
+            <option value="0">Desactivado</option>
+          </select>
+        </div>
+        <label class="flex align-center gap-8 clickable"><input type="checkbox" id="cfg-early-warning" checked style="width:18px; height:18px;"><span style="font-size:0.85rem;">Avisos preventivos</span></label>
+        <label class="flex align-center gap-8 clickable"><input type="checkbox" id="cfg-free-dice" checked style="width:18px; height:18px;"><span style="font-size:0.85rem;">Boton flotante d20</span></label>
+        <button type="button" class="btn-action clickable mt-5" style="justify-content:center; padding:8px; font-size:1rem;" onclick="saveSettingsModal()">GUARDAR</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: LANZADOR LIBRE DE DADOS -->
+  <div id="free-dice-modal" class="modal-overlay" onclick="if(event.target===this) closeFreeDiceModal()">
+    <div class="modal-content" style="max-width:340px; text-align:center;">
+      <div class="modal-header">
+        <h3 style="color:white; margin:0;">LANZADOR LIBRE DE DADOS</h3>
+        <button type="button" class="btn-delete" onclick="closeFreeDiceModal()">✕</button>
+      </div>
+      <div class="modal-body" style="padding:15px; gap:8px;">
+        <div class="grid" style="grid-template-columns:repeat(4, 1fr); gap:5px; display:grid;">
+          <button type="button" class="dice-chip-btn" onclick="rollInstantFreeDie(4)">d4</button>
+          <button type="button" class="dice-chip-btn" onclick="rollInstantFreeDie(6)">d6</button>
+          <button type="button" class="dice-chip-btn" onclick="rollInstantFreeDie(8)">d8</button>
+          <button type="button" class="dice-chip-btn" onclick="rollInstantFreeDie(10)">d10</button>
+          <button type="button" class="dice-chip-btn" onclick="rollInstantFreeDie(12)">d12</button>
+          <button type="button" class="dice-chip-btn" onclick="rollInstantFreeDie(20)">d20</button>
+          <button type="button" class="dice-chip-btn" onclick="rollInstantFreeDie(100)">d100</button>
+          <button type="button" class="dice-chip-btn" style="background:#eee;" onclick="clearFreeDiceFormula()">BORRAR</button>
+        </div>
+        <div style="border-top:1px solid #ccc; margin-top:6px; padding-top:6px;" class="flex-col gap-4">
+          <div class="grid" style="grid-template-columns: 1fr 1fr; gap:4px; display:grid;">
+            <button type="button" id="btn-monster-reaction" class="btn-action clickable" style="font-size:0.75rem; padding:5px 3px; justify-content:center; background:#222;" onclick="rollMonsterReaction()">Reaccion Encuentro</button>
+            <button type="button" id="btn-retainer-reaction" class="btn-action clickable" style="font-size:0.75rem; padding:5px 3px; justify-content:center; background:#222;" onclick="rollRetainerReaction()">Reaccion Sirviente</button>
+          </div>
+          <button type="button" id="btn-morale-check" class="btn-action clickable" style="font-size:0.8rem; padding:5px; justify-content:center; background:#444;" onclick="openMoraleModal()">Chequeo de Moral (2d6)</button>
+        </div>
+        <div class="flex-col gap-4 mt-4" style="border-top:1px dashed #ccc; padding-top:6px;">
+          <input type="text" id="free-dice-formula" value="2d6+3" style="border:2px solid #000; text-align:center; font-family:var(--font-heading); font-size:1.1rem; font-weight:bold; padding:3px;">
+        </div>
+        <button type="button" class="btn-action clickable mt-4" style="justify-content:center; padding:8px; font-size:1.1rem; background:#000; color:#fff;" onclick="rollFreeDiceFormula()">LANZAR FORMULA</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: EXPORT -->
+  <div id="export-modal" class="modal-overlay" onclick="if(event.target===this) closeExportModal()">
+    <div class="modal-content" style="max-width:340px;">
+      <div class="modal-header">
+        <h3 style="color:white; margin:0;">EXPORTAR PERSONAJE</h3>
+        <button type="button" class="btn-delete" onclick="closeExportModal()">✕</button>
+      </div>
+      <div class="modal-body" style="padding:16px; gap:10px;">
+        <button type="button" class="chip-btn chip-btn-dark" onclick="triggerPrint()">IMPRIMIR FICHA (A4)</button>
+        <button type="button" class="chip-btn" onclick="triggerPDF()">GUARDAR EN PDF</button>
+        <button type="button" class="chip-btn" onclick="triggerJSON()">GUARDAR EN JSON</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: LANGUAGE -->
+  <div id="language-modal" class="modal-overlay" onclick="if(event.target===this) closeLanguageModal()">
+    <div class="modal-content" style="max-width:380px; max-height:85vh;">
+      <div class="modal-header">
+        <h3 style="color:white; margin:0;">IDIOMAS (SRD OSE)</h3>
+        <button type="button" class="btn-delete" onclick="closeLanguageModal()">✕</button>
+      </div>
+      <div class="modal-body" style="padding:15px; gap:8px;">
+        <div id="lang-modal-info" style="font-size:0.85rem; font-style:italic; border-bottom:1px solid #ccc; padding-bottom:6px;"></div>
+        <div id="lang-modal-list" class="flex-col gap-4" style="max-height:240px; overflow-y:auto; padding:4px;"></div>
+        <div style="border-top:1px solid #ccc; padding-top:6px;" class="flex-col gap-4">
+          <div class="flex gap-4">
+            <input type="text" id="custom-lang-input" placeholder="Nombre idioma" style="border:1px solid #000; padding:4px; font-size:0.9rem;">
+            <button type="button" class="btn-action clickable" style="font-size:0.8rem;" onclick="addCustomLanguage()">+ ANADIR</button>
+          </div>
+        </div>
+        <button type="button" class="btn-action clickable mt-5" style="justify-content:center; padding:8px; background:#000; color:#fff;" onclick="saveLanguagesFromModal()">GUARDAR</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: SPELL LIST -->
+  <div id="spell-modal" class="modal-overlay" onclick="if(event.target===this) closeSpellModal()">
+    <div class="modal-content"><div class="modal-header"><h3 id="modal-title" style="color:white; margin:0;">CONJUROS</h3><button type="button" class="btn-delete" onclick="closeSpellModal()">✕</button></div><div class="modal-body" id="modal-spell-list"></div></div>
+  </div>
+
+  <!-- MODAL: SPELL INFO -->
+  <div id="spell-info-modal" class="modal-overlay" style="z-index: 100001;" onclick="if(event.target===this) document.getElementById('spell-info-modal').style.display='none'">
+    <div class="modal-content" style="max-width:450px;"><div class="modal-header"><h3 id="spell-info-title" style="color:white; margin:0;">INFO</h3><button type="button" class="btn-delete" onclick="document.getElementById('spell-info-modal').style.display='none'">✕</button></div><div class="modal-body" style="padding:15px; text-align:left;"><div style="font-size:0.85rem; color:#444; margin-bottom:10px; border-bottom:1px solid #ccc; padding-bottom:6px;"><strong>Alcance:</strong> <span id="spell-info-range"></span><br><strong>Duracion:</strong> <span id="spell-info-duration"></span></div><div id="spell-info-desc" style="line-height:1.5; font-size:0.95rem; white-space:pre-wrap;"></div></div></div>
+  </div>
+
+  <!-- MODAL: SPELL STRIKE -->
+  <div id="spell-strike-modal" class="modal-overlay" style="z-index: 100002;" onclick="if(event.target===this) document.getElementById('spell-strike-modal').style.display='none'">
+    <div class="modal-content" style="max-width:360px;">
+      <div class="modal-header">
+        <h3 style="color:white; margin:0;">CONJURO: GOLPEAR</h3>
+        <button type="button" class="btn-delete" onclick="document.getElementById('spell-strike-modal').style.display='none'">✕</button>
+      </div>
+      <div class="modal-body" style="padding:15px; gap:8px;">
+        <p style="font-size:0.85rem; margin:0 0 8px 0; font-style:italic;">Selecciona el arma cuerpo a cuerpo a encantar:</p>
+        <div id="strike-weapons-list" class="flex-col gap-4"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: ADD EFFECT -->
+  <div id="add-effect-modal" class="modal-overlay" onclick="if(event.target===this) document.getElementById('add-effect-modal').style.display='none'">
+    <div class="modal-content" style="max-width:360px;">
+      <div class="modal-header">
+        <h3 style="color:white; margin:0;">ANADIR EFECTO</h3>
+        <button type="button" class="btn-delete" onclick="document.getElementById('add-effect-modal').style.display='none'">✕</button>
+      </div>
+      <div class="modal-body" style="padding:15px; gap:8px;">
+        <button type="button" class="btn-action clickable" style="justify-content:space-between; padding:6px 10px; background:#0056b3;" onclick="addEffectFromPreset('Bendicion', 0, 1, 1, 0, 'buff', 6)"><span>Bendicion (6T)</span><span>+1 Atq / +1 Dano</span></button>
+        <button type="button" class="btn-action clickable" style="justify-content:space-between; padding:6px 10px; background:#880000;" onclick="addEffectFromPreset('Infortunio', 0, -1, -1, 0, 'debuff', 6)"><span>Infortunio (6T)</span><span>-1 Atq / -1 Dano</span></button>
+        <button type="button" class="btn-action clickable" style="justify-content:space-between; padding:6px 10px; background:#0056b3;" onclick="addEffectFromPreset('Proteccion contra el mal', 1, 0, 0, 1, 'buff', 6)"><span>Prot. contra el mal (6T)</span><span>+1 CA / +1 TS</span></button>
+        <button type="button" class="btn-action clickable" style="justify-content:space-between; padding:6px 10px; background:#0056b3;" onclick="addEffectFromPreset('Escudo', 0, 0, 0, 0, 'buff', 2)"><span>Escudo (2T)</span><span>CA 17 [2] dist.</span></button>
+        <button type="button" class="btn-action clickable" style="justify-content:space-between; padding:6px 10px; background:#0056b3;" onclick="addEffectFromPreset('Celeridad', 0, 0, 0, 0, 'buff', 3)"><span>Celeridad (3T)</span><span>2x Mov / 2x Atq</span></button>
+
+        <div style="border-top:1px solid #ccc; margin-top:8px; padding-top:8px;" class="flex-col gap-4">
+          <input type="text" id="custom-eff-name" placeholder="Nombre efecto" style="border:1px solid black; padding:4px; font-size:0.9rem;">
+          <div class="grid" style="grid-template-columns:1fr 1fr; gap:5px; display:grid;">
+            <div><span style="font-size:0.75rem;">Mod. CA:</span><select id="custom-eff-ac" style="border:1px solid black; text-align:center; padding:2px; font-size:0.9rem; width:100%;"><option value="5">+5</option><option value="4">+4</option><option value="3">+3</option><option value="2">+2</option><option value="1">+1</option><option value="0" selected>0</option><option value="-1">-1</option><option value="-2">-2</option><option value="-3">-3</option><option value="-4">-4</option><option value="-5">-5</option></select></div>
+            <div><span style="font-size:0.75rem;">Mod. Atq:</span><select id="custom-eff-atk" style="border:1px solid black; text-align:center; padding:2px; font-size:0.9rem; width:100%;"><option value="5">+5</option><option value="4">+4</option><option value="3">+3</option><option value="2">+2</option><option value="1">+1</option><option value="0" selected>0</option><option value="-1">-1</option><option value="-2">-2</option><option value="-3">-3</option><option value="-4">-4</option><option value="-5">-5</option></select></div>
+            <div><span style="font-size:0.75rem;">Mod. Dmg:</span><select id="custom-eff-dmg" style="border:1px solid black; text-align:center; padding:2px; font-size:0.9rem; width:100%;"><option value="5">+5</option><option value="4">+4</option><option value="3">+3</option><option value="2">+2</option><option value="1">+1</option><option value="0" selected>0</option><option value="-1">-1</option><option value="-2">-2</option><option value="-3">-3</option><option value="-4">-4</option><option value="-5">-5</option></select></div>
+            <div><span style="font-size:0.75rem;">Mod. TS:</span><select id="custom-eff-save" style="border:1px solid black; text-align:center; padding:2px; font-size:0.9rem; width:100%;"><option value="5">+5</option><option value="4">+4</option><option value="3">+3</option><option value="2">+2</option><option value="1">+1</option><option value="0" selected>0</option><option value="-1">-1</option><option value="-2">-2</option><option value="-3">-3</option><option value="-4">-4</option><option value="-5">-5</option></select></div>
+          </div>
+          <div class="mt-4">
+            <span style="font-size:0.75rem; font-weight:bold;">Duracion Turnos (0 = Perm.):</span>
+            <input type="number" id="custom-eff-duration" value="6" min="0" style="border:1px solid #000; text-align:center; font-weight:bold; padding:2px; font-size:0.9rem;">
+          </div>
+          <button type="button" class="btn-action clickable mt-5" style="justify-content:center; padding:6px;" onclick="addCustomEffect()">ANADIR</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: PRE-ROLL -->
+  <div id="pre-roll-modal" class="modal-overlay" onclick="if(event.target===this) document.getElementById('pre-roll-modal').style.display='none'">
+    <div class="modal-content" style="max-width:320px;"><div class="modal-header"><h3 style="color:white; margin:0;" id="pre-roll-title">TIRADA</h3><button type="button" class="btn-delete" onclick="document.getElementById('pre-roll-modal').style.display='none'">✕</button></div>
+      <div class="modal-body" style="padding:15px; text-align:center;">
+        <div id="roll-mod-container"><span style="font-family:var(--font-heading); font-size:1.1rem;">Modificador a la tirada:</span><div class="flex justify-center align-center gap-5 mt-5 mb-10"><select id="roll-mod-val" style="width:80px; height:40px; border:2px solid black; text-align:center; font-weight:bold; font-size:1.3rem;"><option value="5">+5</option><option value="4">+4</option><option value="3">+3</option><option value="2">+2</option><option value="1">+1</option><option value="0" selected>0</option><option value="-1">-1</option><option value="-2">-2</option><option value="-3">-3</option><option value="-4">-4</option><option value="-5">-5</option></select></div></div>
+        <div id="roll-spell-container" style="display:none;"><span style="font-family:var(--font-heading); font-size:1.1rem;">Formula de dados:</span><div class="flex justify-center align-center gap-5 mt-5 mb-10"><input type="text" id="roll-spell-formula" value="1d6" style="width:200px; border:2px solid black; text-align:center; font-weight:bold; font-size:1.1rem;"></div></div>
+        <button type="button" class="btn-action clickable" style="width:100%; justify-content:center; font-size:1.3rem; padding:10px; margin-top:10px;" onclick="executeRoll()">LANZAR</button>
+      </div></div>
+  </div>
+
+  <!-- MODAL: CUSTOM DIALOG -->
+  <div id="custom-dialog-modal" class="modal-overlay" style="z-index:100002;">
+    <div class="modal-content" style="max-width:320px; text-align:center;">
+      <div class="modal-header" style="justify-content:center;"><h3 style="color:white; margin:0;" id="dialog-title">AVISO</h3></div>
+      <div class="modal-body" style="padding:20px;"><p id="dialog-message" style="font-size:1.1rem; font-family:var(--font-body); margin:0 0 20px 0; line-height:1.4;"></p><div class="flex justify-center gap-10" id="dialog-buttons"></div></div>
+    </div>
+  </div>
+
+  <!-- MODAL: SHOP -->
+  <div id="shop-modal" class="modal-overlay" onclick="if(event.target===this) closeShop()"><div class="modal-content" style="max-height:85vh;"><div class="modal-header"><h3 style="color:white; margin:0;">TIENDA (SRD)</h3><button type="button" class="btn-delete" onclick="closeShop()">✕</button></div><div class="modal-body" id="shop-list" style="padding:10px; overflow-y:auto; flex:1;"></div></div></div>
+
+  <!-- OVERLAY DE DADOS -->
+  <div id="dice-result-overlay">
+    <div id="dice-animation-container"></div>
+    <div class="dice-result-panel" id="dice-result-panel">
+      <h3 style="border-bottom:2px solid black; margin-bottom:5px; padding-bottom:3px; font-size:1.3rem;" id="result-title">RESULTADO</h3>
+      <div id="result-breakdown" class="result-text"></div>
+      <div id="result-final" class="result-highlight"></div>
+      <button type="button" class="btn-action" style="justify-content:center; margin-top:10px; font-size:1.1rem; padding:6px;" onclick="closeDiceOverlay()">ACEPTAR</button>
+    </div>
+  </div>
+
+  <script>
+    function resetSheetToPlayerMode() {
+      if (typeof resetSheet === 'function') resetSheet();
+
+      // Al borrar la ficha del jugador, volvemos directamente al "Paso 0" original 
+      // de la app, que es elegir si queremos Modo Guiado o Modo Directo.
+      const showPlayerModeChoice = () => {
+        const wizard = document.getElementById('wizard-overlay');
+        const step0 = document.getElementById('wiz-step-0');
+        if (wizard) wizard.style.display = 'flex';
+        if (step0) step0.style.display = 'flex';
+      };
+
+      showPlayerModeChoice();
+      requestAnimationFrame(showPlayerModeChoice);
+      setTimeout(showPlayerModeChoice, 0);
+    }
+  </script>
+  <script src="https://unpkg.com/peerjs@1.5.1/dist/peerjs.min.js"></script>
+  <script src="spells_data.js"></script>
+  <script src="app.js"></script>
+  <script src="multiplayer.js"></script>
+</body>
+</html>

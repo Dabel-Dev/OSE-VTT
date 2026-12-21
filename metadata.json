@@ -1,0 +1,6 @@
+{
+  "name": "OSE Mesa Virtual P2P",
+  "description": "Mesa Virtual P2P y Ficha Oficial de Old-School Essentials (Fantasía Clásica) con motor de combate táctico, calibración interactiva de rejilla y reglas SRD verificadas.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
