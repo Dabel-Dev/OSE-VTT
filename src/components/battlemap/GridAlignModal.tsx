@@ -31,6 +31,16 @@ type CalibDragKind = 'handle-tl' | 'handle-br' | 'frame-move' | 'pan';
 
 const GRID_COLORS = ['#00ff88', '#ffffff', '#ffcc00', '#000000'];
 
+const BRUSH_SIZE_OPTIONS = [
+  { size: 12, label: 'Fino', barPx: 2 },
+  { size: 25, label: 'Medio', barPx: 5 },
+  { size: 45, label: 'Grueso', barPx: 9 },
+  { size: 70, label: 'Extra', barPx: 14 },
+] as const;
+
+const pruneEmptyCollisionShapes = (list: MapCollisionShape[]): MapCollisionShape[] =>
+  list.filter((s) => s.type !== 'brush' || (Array.isArray(s.points) && s.points.length > 0));
+
 export const GridAlignModal: React.FC<GridAlignModalProps> = ({
   open,
   initialMode,
@@ -54,6 +64,7 @@ export const GridAlignModal: React.FC<GridAlignModalProps> = ({
   // Brush / Fog crop state
   const [brushTool, setBrushTool] = useState<BrushTool>('brush');
   const [brushSize, setBrushSize] = useState<number>(25);
+  const [showBrushSizeMenu, setShowBrushSizeMenu] = useState<boolean>(false);
   const [showTokens, setShowTokens] = useState<boolean>(true);
   const [fogShapes, setFogShapes] = useState<FogShape[]>(calibration.fogShapes || []);
   const [activeRect, setActiveRect] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(null);
@@ -66,9 +77,12 @@ export const GridAlignModal: React.FC<GridAlignModalProps> = ({
   const [shapeBlocked, setShapeBlocked] = useState<boolean>(true);
   const [walls, setWalls] = useState<MapWallSegment[]>(calibration.walls || []);
   const [collisionShapes, setCollisionShapes] = useState<MapCollisionShape[]>(calibration.collisionShapes || []);
+  const [collisionDefaultBlocked, setCollisionDefaultBlocked] = useState<boolean>(Boolean(calibration.collisionDefaultBlocked));
   const [activeWallLine, setActiveWallLine] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(null);
   const [activeColShape, setActiveColShape] = useState<{ kind: 'rect' | 'circle'; x1: number; y1: number; x2: number; y2: number } | null>(null);
   const activeColStrokeRef = useRef<{ x: number; y: number; r: number }[] | null>(null);
+  const lastColStrokeIdRef = useRef<string | null>(null);
+  const prevColDefaultBlockedRef = useRef<boolean | null>(null);
   const lastWallHistoryRef = useRef<('wall' | 'shape')[]>([]);
 
   // Viewport Zoom & Pan (relative to fit-to-container base size)
@@ -238,12 +252,15 @@ export const GridAlignModal: React.FC<GridAlignModalProps> = ({
       calRef.current = { ...calibration };
       setFogShapes(calibration.fogShapes || []);
       setWalls(calibration.walls || []);
-      setCollisionShapes(calibration.collisionShapes || []);
+      setCollisionShapes(pruneEmptyCollisionShapes(calibration.collisionShapes || []));
+      setCollisionDefaultBlocked(Boolean(calibration.collisionDefaultBlocked));
       lastWallHistoryRef.current = [];
       setActiveRect(null);
       setActiveWallLine(null);
       setActiveColShape(null);
       activeColStrokeRef.current = null;
+      lastColStrokeIdRef.current = null;
+      prevColDefaultBlockedRef.current = null;
       setShowAdvanced(false);
       pointersRef.current.clear();
       pinchRef.current = null;
@@ -513,84 +530,92 @@ export const GridAlignModal: React.FC<GridAlignModalProps> = ({
 
     // Draw walls & collision shapes overlay in walls editing mode
     if (mode === 'walls') {
-      // Draw collision shapes layer onto offscreen canvas so passable erases blocked cleanly
+      // Draw collision shapes layer onto offscreen canvas with opaque color, then composite once at flat alpha
+      // so overlapping blocked brush/rect/circle shapes blend seamlessly with zero dark patches or seams.
       const colCanvas = document.createElement('canvas');
       colCanvas.width = w;
       colCanvas.height = h;
       const cctx = colCanvas.getContext('2d');
       if (cctx) {
-        for (const s of collisionShapes) {
+        const BLOCKED_SOLID = '#dc2626';
+        if (collisionDefaultBlocked) {
+          cctx.fillStyle = BLOCKED_SOLID;
+          cctx.fillRect(0, 0, w, h);
+        }
+        const drawMaskShape = (
+          isBlocked: boolean,
+          drawFn: (g: CanvasRenderingContext2D) => void
+        ) => {
           cctx.save();
-          if (s.blocked) {
+          if (isBlocked) {
             cctx.globalCompositeOperation = 'source-over';
-            cctx.fillStyle = 'rgba(220, 38, 38, 0.42)';
-            cctx.strokeStyle = 'rgba(239, 68, 68, 0.9)';
+            cctx.fillStyle = BLOCKED_SOLID;
+            cctx.strokeStyle = BLOCKED_SOLID;
           } else {
             cctx.globalCompositeOperation = 'destination-out';
-            cctx.fillStyle = 'rgba(0, 0, 0, 1)';
-            cctx.strokeStyle = 'rgba(0, 0, 0, 1)';
+            cctx.fillStyle = '#000000';
+            cctx.strokeStyle = '#000000';
           }
+          drawFn(cctx);
+          cctx.restore();
+        };
+        for (const s of collisionShapes) {
           if (s.type === 'rect') {
             const rx = Math.min(s.x1, s.x2 ?? s.x1);
             const ry = Math.min(s.y1, s.y2 ?? s.y1);
             const rw = Math.abs((s.x2 ?? s.x1) - s.x1);
             const rh = Math.abs((s.y2 ?? s.y1) - s.y1);
-            cctx.fillRect(rx, ry, rw, rh);
-            if (s.blocked) {
-              cctx.lineWidth = Math.max(1, px * 1.5);
-              cctx.strokeRect(rx, ry, rw, rh);
-            }
+            drawMaskShape(s.blocked, (g) => {
+              g.fillRect(rx, ry, rw, rh);
+            });
           } else if (s.type === 'circle') {
             const r = Math.max(2, s.radius ?? 0);
-            cctx.beginPath();
-            cctx.arc(s.x1, s.y1, r, 0, Math.PI * 2);
-            cctx.fill();
-            if (s.blocked) {
-              cctx.lineWidth = Math.max(1, px * 1.5);
-              cctx.stroke();
-            }
+            drawMaskShape(s.blocked, (g) => {
+              g.beginPath();
+              g.arc(s.x1, s.y1, r, 0, Math.PI * 2);
+              g.fill();
+            });
           } else if (s.type === 'brush' && s.points && s.points.length > 0) {
-            cctx.lineCap = 'round';
-            cctx.lineJoin = 'round';
-            cctx.lineWidth = (s.points[0].r || 20) * 2;
-            cctx.beginPath();
-            cctx.moveTo(s.points[0].x, s.points[0].y);
-            for (let i = 1; i < s.points.length; i++) {
-              cctx.lineTo(s.points[i].x, s.points[i].y);
-            }
-            if (s.points.length === 1) {
-              cctx.arc(s.points[0].x, s.points[0].y, s.points[0].r || 20, 0, Math.PI * 2);
-              cctx.fill();
-            } else {
-              cctx.stroke();
-            }
+            drawMaskShape(s.blocked, (g) => {
+              g.lineCap = 'round';
+              g.lineJoin = 'round';
+              g.lineWidth = (s.points![0].r || 20) * 2;
+              g.beginPath();
+              g.moveTo(s.points![0].x, s.points![0].y);
+              for (let i = 1; i < s.points!.length; i++) {
+                g.lineTo(s.points![i].x, s.points![i].y);
+              }
+              if (s.points!.length === 1) {
+                g.arc(s.points![0].x, s.points![0].y, s.points![0].r || 20, 0, Math.PI * 2);
+                g.fill();
+              } else {
+                g.stroke();
+              }
+            });
           }
-          cctx.restore();
         }
+        // Preview in-progress rect/circle directly inside the mask so it blends seamlessly with zero double-alpha
+        if (activeColShape) {
+          drawMaskShape(shapeBlocked, (g) => {
+            if (activeColShape.kind === 'rect') {
+              const rx = Math.min(activeColShape.x1, activeColShape.x2);
+              const ry = Math.min(activeColShape.y1, activeColShape.y2);
+              const rw = Math.abs(activeColShape.x2 - activeColShape.x1);
+              const rh = Math.abs(activeColShape.y2 - activeColShape.y1);
+              g.fillRect(rx, ry, rw, rh);
+            } else {
+              const r = Math.hypot(activeColShape.x2 - activeColShape.x1, activeColShape.y2 - activeColShape.y1);
+              g.beginPath();
+              g.arc(activeColShape.x1, activeColShape.y1, Math.max(2, r), 0, Math.PI * 2);
+              g.fill();
+            }
+          });
+        }
+        ctx.save();
+        ctx.globalAlpha = 0.42;
         ctx.drawImage(colCanvas, 0, 0);
+        ctx.restore();
       }
-
-      // Draw passable shape outlines subtly so DM knows where openings were placed
-      ctx.save();
-      for (const s of collisionShapes) {
-        if (s.blocked) continue;
-        ctx.strokeStyle = 'rgba(34, 197, 94, 0.85)';
-        ctx.lineWidth = Math.max(1, px * 1.5);
-        ctx.setLineDash([px * 4, px * 3]);
-        if (s.type === 'rect') {
-          const rx = Math.min(s.x1, s.x2 ?? s.x1);
-          const ry = Math.min(s.y1, s.y2 ?? s.y1);
-          const rw = Math.abs((s.x2 ?? s.x1) - s.x1);
-          const rh = Math.abs((s.y2 ?? s.y1) - s.y1);
-          ctx.strokeRect(rx, ry, rw, rh);
-        } else if (s.type === 'circle') {
-          ctx.beginPath();
-          ctx.arc(s.x1, s.y1, Math.max(2, s.radius ?? 0), 0, Math.PI * 2);
-          ctx.stroke();
-        }
-      }
-      ctx.setLineDash([]);
-      ctx.restore();
 
       // Draw wall line segments
       ctx.save();
@@ -633,22 +658,19 @@ export const GridAlignModal: React.FC<GridAlignModalProps> = ({
       }
       if (activeColShape) {
         ctx.save();
-        ctx.strokeStyle = shapeBlocked ? '#ef4444' : '#22c55e';
-        ctx.fillStyle = shapeBlocked ? 'rgba(239, 68, 68, 0.28)' : 'rgba(34, 197, 94, 0.28)';
-        ctx.lineWidth = Math.max(1.5, px * 2.2);
+        ctx.strokeStyle = shapeBlocked ? 'rgba(255, 255, 255, 0.75)' : 'rgba(34, 197, 94, 0.9)';
+        ctx.lineWidth = Math.max(1.2, px * 1.8);
         ctx.setLineDash([px * 6, px * 4]);
         if (activeColShape.kind === 'rect') {
           const rx = Math.min(activeColShape.x1, activeColShape.x2);
           const ry = Math.min(activeColShape.y1, activeColShape.y2);
           const rw = Math.abs(activeColShape.x2 - activeColShape.x1);
           const rh = Math.abs(activeColShape.y2 - activeColShape.y1);
-          ctx.fillRect(rx, ry, rw, rh);
           ctx.strokeRect(rx, ry, rw, rh);
         } else {
           const r = Math.hypot(activeColShape.x2 - activeColShape.x1, activeColShape.y2 - activeColShape.y1);
           ctx.beginPath();
           ctx.arc(activeColShape.x1, activeColShape.y1, Math.max(2, r), 0, Math.PI * 2);
-          ctx.fill();
           ctx.stroke();
         }
         ctx.restore();
@@ -688,6 +710,7 @@ export const GridAlignModal: React.FC<GridAlignModalProps> = ({
     brushTool,
     walls,
     collisionShapes,
+    collisionDefaultBlocked,
     activeWallLine,
     activeColShape,
     shapeBlocked,
@@ -744,8 +767,20 @@ export const GridAlignModal: React.FC<GridAlignModalProps> = ({
     setActiveRect(null);
     setActiveWallLine(null);
     setActiveColShape(null);
+    if (lastColStrokeIdRef.current) {
+      const removeColId = lastColStrokeIdRef.current;
+      setCollisionShapes((prev) => pruneEmptyCollisionShapes(prev.filter((s) => s.id !== removeColId)));
+      if (lastWallHistoryRef.current[lastWallHistoryRef.current.length - 1] === 'shape') {
+        lastWallHistoryRef.current.pop();
+      }
+      if (prevColDefaultBlockedRef.current !== null) {
+        setCollisionDefaultBlocked(prevColDefaultBlockedRef.current);
+      }
+    }
     activeColStrokeRef.current = null;
-    if (activeStrokeRef.current && lastStrokeIdRef.current && Date.now() - lastStrokeStartMsRef.current < 220) {
+    lastColStrokeIdRef.current = null;
+    prevColDefaultBlockedRef.current = null;
+    if (activeStrokeRef.current && lastStrokeIdRef.current) {
       const removeId = lastStrokeIdRef.current;
       setFogShapes((prev) => prev.filter((s) => s.id !== removeId));
     }
@@ -778,6 +813,7 @@ export const GridAlignModal: React.FC<GridAlignModalProps> = ({
   const handleContainerPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if ((e.target as HTMLElement).closest('button, input, select, .calib-popover')) return;
     setShowAdvanced(false);
+    setShowBrushSizeMenu(false);
 
     pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     try {
@@ -852,16 +888,23 @@ export const GridAlignModal: React.FC<GridAlignModalProps> = ({
       } else if (wallTool === 'col-circle') {
         setActiveColShape({ kind: 'circle', x1: pt.x, y1: pt.y, x2: pt.x, y2: pt.y });
       } else {
+        const isCarve = wallTool === 'col-eraser' ? true : !shapeBlocked;
+        prevColDefaultBlockedRef.current = null;
+        if (wallTool === 'col-brush' && isCarve && collisionShapes.length === 0 && !collisionDefaultBlocked) {
+          prevColDefaultBlockedRef.current = collisionDefaultBlocked;
+          setCollisionDefaultBlocked(true);
+        }
         const scaledR = Math.max(8, (brushSize / 40) * Math.max(20, cal.cellWidthPx || 40));
         activeColStrokeRef.current = [{ x: pt.x, y: pt.y, r: scaledR }];
         const shapeId = `col_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+        lastColStrokeIdRef.current = shapeId;
         lastWallHistoryRef.current.push('shape');
         setCollisionShapes((prev) => [
           ...prev,
           {
             id: shapeId,
             type: 'brush',
-            blocked: wallTool === 'col-brush',
+            blocked: !isCarve,
             x1: pt.x,
             y1: pt.y,
             points: activeColStrokeRef.current || [],
@@ -1002,14 +1045,16 @@ export const GridAlignModal: React.FC<GridAlignModalProps> = ({
         setActiveWallLine((prev) => (prev ? { ...prev, x2: pt.x, y2: pt.y } : null));
       } else if (activeColShape) {
         setActiveColShape((prev) => (prev ? { ...prev, x2: pt.x, y2: pt.y } : null));
-      } else if (activeColStrokeRef.current) {
+      } else if (activeColStrokeRef.current && lastColStrokeIdRef.current) {
+        const targetId = lastColStrokeIdRef.current;
         const scaledR = Math.max(8, (brushSize / 40) * Math.max(20, cal.cellWidthPx || 40));
         activeColStrokeRef.current = [...activeColStrokeRef.current, { x: pt.x, y: pt.y, r: scaledR }];
+        const nextPts = activeColStrokeRef.current;
         setCollisionShapes((prev) => {
-          if (prev.length === 0) return prev;
+          const idx = prev.findIndex((s) => s.id === targetId);
+          if (idx === -1) return prev;
           const copy = [...prev];
-          const last = copy[copy.length - 1];
-          copy[copy.length - 1] = { ...last, points: activeColStrokeRef.current || [] };
+          copy[idx] = { ...copy[idx], points: nextPts };
           return copy;
         });
       }
@@ -1018,14 +1063,16 @@ export const GridAlignModal: React.FC<GridAlignModalProps> = ({
 
     if (activeRect) {
       setActiveRect((prev) => (prev ? { ...prev, x2: pt.x, y2: pt.y } : null));
-    } else if (activeStrokeRef.current) {
+    } else if (activeStrokeRef.current && lastStrokeIdRef.current) {
+      const targetId = lastStrokeIdRef.current;
       const scaledR = Math.max(8, (brushSize / 40) * Math.max(20, cal.cellWidthPx || 40));
       activeStrokeRef.current = [...activeStrokeRef.current, { x: pt.x, y: pt.y, r: scaledR }];
+      const nextPts = activeStrokeRef.current;
       setFogShapes((prev) => {
-        if (prev.length === 0) return prev;
+        const idx = prev.findIndex((s) => s.id === targetId);
+        if (idx === -1) return prev;
         const copy = [...prev];
-        const last = copy[copy.length - 1];
-        copy[copy.length - 1] = { ...last, points: activeStrokeRef.current || [] };
+        copy[idx] = { ...copy[idx], points: nextPts };
         return copy;
       });
     }
@@ -1103,6 +1150,9 @@ export const GridAlignModal: React.FC<GridAlignModalProps> = ({
 
     if (activeColStrokeRef.current) {
       activeColStrokeRef.current = null;
+      lastColStrokeIdRef.current = null;
+      prevColDefaultBlockedRef.current = null;
+      setCollisionShapes((prev) => pruneEmptyCollisionShapes(prev));
       return;
     }
 
@@ -1209,14 +1259,19 @@ export const GridAlignModal: React.FC<GridAlignModalProps> = ({
     const sw = Math.max(32, ex - sx);
     const sh = Math.max(32, ey - sy);
 
+    const maxExportEdge = 1280;
+    const exportScale = Math.min(1, maxExportEdge / Math.max(sw, sh));
+    const outW = Math.max(32, Math.round(sw * exportScale));
+    const outH = Math.max(32, Math.round(sh * exportScale));
+
     const outCanvas = document.createElement('canvas');
-    outCanvas.width = sw;
-    outCanvas.height = sh;
+    outCanvas.width = outW;
+    outCanvas.height = outH;
     const octx = outCanvas.getContext('2d');
     if (!octx) return null;
 
     octx.fillStyle = '#141414';
-    octx.fillRect(0, 0, sw, sh);
+    octx.fillRect(0, 0, outW, outH);
 
     const mask = document.createElement('canvas');
     mask.width = sw;
@@ -1266,11 +1321,11 @@ export const GridAlignModal: React.FC<GridAlignModalProps> = ({
       );
       lctx.globalCompositeOperation = 'destination-in';
       lctx.drawImage(mask, 0, 0);
-      octx.drawImage(mapLayer, 0, 0);
+      octx.drawImage(mapLayer, 0, 0, outW, outH);
     }
 
     return {
-      dataUrl: outCanvas.toDataURL('image/webp', 0.88),
+      dataUrl: outCanvas.toDataURL('image/webp', 0.8),
       cropOffsetX: sx,
       cropOffsetY: sy,
       cropWidth: sw,
@@ -1280,26 +1335,75 @@ export const GridAlignModal: React.FC<GridAlignModalProps> = ({
     };
   };
 
+  const toggleCollisionBase = () => {
+    const nextDefault = !collisionDefaultBlocked;
+    const BASE_RECT_ID = '__col_base_rect__';
+    setCollisionShapes((prev) => {
+      if (prev.length === 0) return prev;
+      const first = prev[0];
+      if (first.id === BASE_RECT_ID) {
+        if (first.blocked === nextDefault) {
+          return prev.slice(1);
+        }
+        return prev;
+      }
+      const bw = Math.max(cal.naturalWidth || 0, imgRef.current?.naturalWidth || 0, 4000);
+      const bh = Math.max(cal.naturalHeight || 0, imgRef.current?.naturalHeight || 0, 4000);
+      return [
+        {
+          id: BASE_RECT_ID,
+          type: 'rect',
+          blocked: collisionDefaultBlocked,
+          x1: 0,
+          y1: 0,
+          x2: bw,
+          y2: bh,
+        },
+        ...prev,
+      ];
+    });
+    setCollisionDefaultBlocked(nextDefault);
+  };
+
   const undoLastWallEdit = () => {
     const last = lastWallHistoryRef.current.pop();
+    const popShape = (prev: MapCollisionShape[]) => {
+      if (prev.length === 0) return prev;
+      if (prev[prev.length - 1].id === '__col_base_rect__') return prev;
+      return prev.slice(0, -1);
+    };
     if (last === 'wall') {
       setWalls((prev) => prev.slice(0, -1));
     } else if (last === 'shape') {
-      setCollisionShapes((prev) => prev.slice(0, -1));
+      setCollisionShapes(popShape);
     } else if (walls.length > 0) {
       setWalls((prev) => prev.slice(0, -1));
     } else if (collisionShapes.length > 0) {
-      setCollisionShapes((prev) => prev.slice(0, -1));
+      setCollisionShapes(popShape);
     }
   };
 
   const applyCalibrationAndClose = () => {
-    onSaveCalibration({ ...cal, fogShapes, walls, collisionShapes, showGrid: true });
+    onSaveCalibration({
+      ...cal,
+      fogShapes,
+      walls,
+      collisionShapes: pruneEmptyCollisionShapes(collisionShapes),
+      collisionDefaultBlocked,
+      showGrid: true,
+    });
     onClose();
   };
 
   const applyFogAndSend = () => {
-    const nextCal: GridCalibration = { ...cal, fogShapes, walls, collisionShapes, fogEnabled: fogShapes.length > 0 };
+    const nextCal: GridCalibration = {
+      ...cal,
+      fogShapes,
+      walls,
+      collisionShapes: pruneEmptyCollisionShapes(collisionShapes),
+      collisionDefaultBlocked,
+      fogEnabled: fogShapes.length > 0,
+    };
     const snippet = buildCroppedSnippet();
     onSendSnippetToPlayers(nextCal, snippet);
     onClose();
@@ -1333,21 +1437,30 @@ export const GridAlignModal: React.FC<GridAlignModalProps> = ({
           <button
             type="button"
             className={`canvas-btn ${mode === 'calibrate' ? 'active' : ''}`}
-            onClick={() => setMode('calibrate')}
+            onClick={() => {
+              setShowBrushSizeMenu(false);
+              setMode('calibrate');
+            }}
           >
             Rejilla
           </button>
           <button
             type="button"
             className={`canvas-btn ${mode === 'brush' ? 'active' : ''}`}
-            onClick={() => setMode('brush')}
+            onClick={() => {
+              setShowBrushSizeMenu(false);
+              setMode('brush');
+            }}
           >
             Niebla
           </button>
           <button
             type="button"
             className={`canvas-btn ${mode === 'walls' ? 'active' : ''}`}
-            onClick={() => setMode('walls')}
+            onClick={() => {
+              setShowBrushSizeMenu(false);
+              setMode('walls');
+            }}
           >
             Paredes y Zonas
           </button>
@@ -1355,7 +1468,7 @@ export const GridAlignModal: React.FC<GridAlignModalProps> = ({
 
         <span className="canvas-dims-badge">
           {mode === 'walls'
-            ? `${walls.length} muros · ${collisionShapes.length} zonas`
+            ? `${walls.length} muros · ${collisionShapes.filter((s) => s.id !== '__col_base_rect__').length} zonas`
             : `${cal.gridColumns}×${cal.gridRows}`}
         </span>
 
@@ -1588,7 +1701,10 @@ export const GridAlignModal: React.FC<GridAlignModalProps> = ({
                 <button
                   type="button"
                   className={`canvas-btn ${wallTool === 'wall-line' ? 'active' : ''}`}
-                  onClick={() => setWallTool('wall-line')}
+                  onClick={() => {
+                    setShowBrushSizeMenu(false);
+                    setWallTool('wall-line');
+                  }}
                   title="Trazar paredes lineales"
                 >
                   ╱ Pared
@@ -1596,74 +1712,207 @@ export const GridAlignModal: React.FC<GridAlignModalProps> = ({
                 <button
                   type="button"
                   className={`canvas-btn ${wallTool === 'col-brush' ? 'active' : ''}`}
-                  onClick={() => setWallTool('col-brush')}
-                  title="Pintar zona intransitable"
+                  onClick={() => {
+                    setShowBrushSizeMenu(false);
+                    setWallTool('col-brush');
+                  }}
+                  title="Pincel (zona intransitable o transitable)"
+                  aria-label="Pincel"
+                  style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', padding: '5px 10px' }}
                 >
-                  Pincel Bloqueo
-                </button>
-                <button
-                  type="button"
-                  className={`canvas-btn ${wallTool === 'col-eraser' ? 'active' : ''}`}
-                  onClick={() => setWallTool('col-eraser')}
-                  title="Pintar zona transitable / borrar bloqueo"
-                >
-                  Borrar Bloqueo
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M18.37 2.63 14 7l-1.59-1.59a2 2 0 0 0-2.82 0L8 7l9 9 1.59-1.59a2 2 0 0 0 0-2.82L17 10l4.37-4.37a2.12 2.12 0 1 0-3-3Z" />
+                    <path d="M9 8c-2 3-4 3.5-7 4l8 10c2-1 6-5 6-7" />
+                    <path d="M14.5 17.5 4.5 15" />
+                  </svg>
                 </button>
                 <button
                   type="button"
                   className={`canvas-btn ${wallTool === 'col-rect' ? 'active' : ''}`}
-                  onClick={() => setWallTool('col-rect')}
-                  title="Rectángulo transitable o intransitable"
+                  onClick={() => {
+                    setShowBrushSizeMenu(false);
+                    setWallTool('col-rect');
+                  }}
+                  title="Rectángulo (zona transitable o intransitable)"
+                  aria-label="Rectángulo"
+                  style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', padding: '5px 10px' }}
                 >
-                  ▭ Rectángulo
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <rect x="3" y="5" width="18" height="14" rx="1.5" />
+                  </svg>
                 </button>
                 <button
                   type="button"
                   className={`canvas-btn ${wallTool === 'col-circle' ? 'active' : ''}`}
-                  onClick={() => setWallTool('col-circle')}
-                  title="Círculo transitable o intransitable"
+                  onClick={() => {
+                    setShowBrushSizeMenu(false);
+                    setWallTool('col-circle');
+                  }}
+                  title="Círculo (zona transitable o intransitable)"
+                  aria-label="Círculo"
+                  style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', padding: '5px 10px' }}
                 >
-                  ○ Círculo
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true">
+                    <circle cx="12" cy="12" r="8" />
+                  </svg>
                 </button>
-                {(wallTool === 'col-rect' || wallTool === 'col-circle') && (
+                {(wallTool === 'col-brush' || wallTool === 'col-rect' || wallTool === 'col-circle') && (
                   <button
                     type="button"
+                    role="switch"
+                    aria-checked={!shapeBlocked}
                     className="canvas-btn"
                     style={{
-                      background: shapeBlocked ? '#991b1b' : '#166534',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '7px',
+                      padding: '4px 10px 4px 7px',
+                      background: shapeBlocked ? '#450a0a' : '#052e16',
                       borderColor: shapeBlocked ? '#ef4444' : '#22c55e',
                       color: '#fff',
                       fontWeight: 'bold',
+                      borderRadius: '6px',
                     }}
-                    onClick={() => setShapeBlocked((b) => !b)}
-                    title="Alternar entre zona intransitable y transitable"
+                    onClick={() => {
+                      const nextBlocked = !shapeBlocked;
+                      setShapeBlocked(nextBlocked);
+                      if (wallTool === 'col-brush' && !nextBlocked && collisionShapes.length === 0 && !collisionDefaultBlocked) {
+                        setCollisionDefaultBlocked(true);
+                      }
+                    }}
+                    title="Pulsa para cambiar entre pintar zona Intransitable o Transitable"
                   >
-                    {shapeBlocked ? 'Intransitable' : 'Transitable'}
+                    <span
+                      aria-hidden="true"
+                      className={`dm-switch-track ${shapeBlocked ? 'is-marked' : 'is-clean'}`}
+                      style={{ borderColor: 'rgba(255,255,255,0.45)' }}
+                    >
+                      <span className="dm-switch-thumb" />
+                    </span>
+                    <span className="dm-switch-label">{shapeBlocked ? 'Intransitable' : 'Transitable'}</span>
                   </button>
                 )}
                 <button
                   type="button"
+                  role="switch"
+                  aria-checked={!collisionDefaultBlocked}
+                  className="canvas-btn"
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '7px',
+                    padding: '4px 10px 4px 7px',
+                    background: collisionDefaultBlocked ? '#450a0a' : '#0f291e',
+                    borderColor: collisionDefaultBlocked ? '#b91c1c' : '#15803d',
+                    color: '#fff',
+                    fontWeight: 'bold',
+                    borderRadius: '6px',
+                  }}
+                  onClick={toggleCollisionBase}
+                  title="Pulsa para alternar la base del mapa (todo Bloqueado o todo Libre) conservando exactamente las zonas ya pintadas"
+                >
+                  <span
+                    aria-hidden="true"
+                    className={`dm-switch-track ${collisionDefaultBlocked ? 'is-marked' : 'is-clean'}`}
+                    style={{ borderColor: 'rgba(255,255,255,0.45)' }}
+                  >
+                    <span className="dm-switch-thumb" />
+                  </span>
+                  <span className="dm-switch-label">
+                    {collisionDefaultBlocked ? 'Base: Bloqueado' : 'Base: Libre'}
+                  </span>
+                </button>
+                <button
+                  type="button"
                   className={`canvas-btn ${wallTool === 'pan' ? 'active' : ''}`}
-                  onClick={() => setWallTool('pan')}
+                  onClick={() => {
+                    setShowBrushSizeMenu(false);
+                    setWallTool('pan');
+                  }}
                 >
                   Mover
                 </button>
               </div>
 
               <div className="canvas-btn-group">
-                {(wallTool === 'col-brush' || wallTool === 'col-eraser') && (
-                  <>
-                    <button type="button" className={`canvas-btn ${brushSize === 12 ? 'active' : ''}`} onClick={() => setBrushSize(12)}>
-                      S
-                    </button>
-                    <button type="button" className={`canvas-btn ${brushSize === 25 ? 'active' : ''}`} onClick={() => setBrushSize(25)}>
-                      M
-                    </button>
-                    <button type="button" className={`canvas-btn ${brushSize === 45 ? 'active' : ''}`} onClick={() => setBrushSize(45)}>
-                      L
-                    </button>
-                  </>
-                )}
+                {(wallTool === 'col-brush' || wallTool === 'col-eraser') && (() => {
+                  const curOpt = BRUSH_SIZE_OPTIONS.find((o) => o.size === brushSize) || BRUSH_SIZE_OPTIONS[1];
+                  return (
+                    <div style={{ position: 'relative', display: 'inline-flex' }}>
+                      <button
+                        type="button"
+                        className={`canvas-btn ${showBrushSizeMenu ? 'active' : ''}`}
+                        onClick={() => setShowBrushSizeMenu((v) => !v)}
+                        title={`Grosor del trazo: ${curOpt.label}`}
+                        aria-label="Grosor del trazo"
+                        aria-expanded={showBrushSizeMenu}
+                        style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '5px 9px', minWidth: '58px', justifyContent: 'space-between' }}
+                      >
+                        <span
+                          style={{
+                            display: 'inline-block',
+                            width: '28px',
+                            height: `${curOpt.barPx}px`,
+                            borderRadius: '999px',
+                            background: 'currentColor',
+                          }}
+                        />
+                        <span style={{ fontSize: '0.68rem', lineHeight: 1 }}>▾</span>
+                      </button>
+                      {showBrushSizeMenu && (
+                        <div
+                          className="calib-popover"
+                          style={{
+                            position: 'absolute',
+                            bottom: 'calc(100% + 6px)',
+                            left: 0,
+                            width: '130px',
+                            padding: '5px',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: '4px',
+                            zIndex: 30,
+                          }}
+                        >
+                          {BRUSH_SIZE_OPTIONS.map((opt) => {
+                            const isSel = brushSize === opt.size;
+                            return (
+                              <button
+                                key={opt.size}
+                                type="button"
+                                className={`canvas-btn ${isSel ? 'active' : ''}`}
+                                onClick={() => {
+                                  setBrushSize(opt.size);
+                                  setShowBrushSizeMenu(false);
+                                }}
+                                title={opt.label}
+                                aria-label={opt.label}
+                                style={{
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                  width: '100%',
+                                  minHeight: '26px',
+                                  padding: '4px 8px',
+                                }}
+                              >
+                                <span
+                                  style={{
+                                    display: 'block',
+                                    width: '100%',
+                                    height: `${opt.barPx}px`,
+                                    borderRadius: '999px',
+                                    background: 'currentColor',
+                                  }}
+                                />
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
                 <button type="button" className={`canvas-btn ${showTokens ? 'active' : ''}`} onClick={() => setShowTokens((v) => !v)}>
                   PJ
                 </button>
@@ -1676,6 +1925,7 @@ export const GridAlignModal: React.FC<GridAlignModalProps> = ({
                   onClick={() => {
                     setWalls([]);
                     setCollisionShapes([]);
+                    setCollisionDefaultBlocked(false);
                     lastWallHistoryRef.current = [];
                   }}
                 >
@@ -1692,43 +1942,129 @@ export const GridAlignModal: React.FC<GridAlignModalProps> = ({
                 <button
                   type="button"
                   className={`canvas-btn ${brushTool === 'brush' ? 'active' : ''}`}
-                  onClick={() => setBrushTool('brush')}
+                  onClick={() => {
+                    setShowBrushSizeMenu(false);
+                    setBrushTool('brush');
+                  }}
                 >
                   Revelar
                 </button>
                 <button
                   type="button"
                   className={`canvas-btn ${brushTool === 'eraser' ? 'active' : ''}`}
-                  onClick={() => setBrushTool('eraser')}
+                  onClick={() => {
+                    setShowBrushSizeMenu(false);
+                    setBrushTool('eraser');
+                  }}
                 >
                   Ocultar
                 </button>
                 <button
                   type="button"
                   className={`canvas-btn ${brushTool === 'rect-brush' ? 'active' : ''}`}
-                  onClick={() => setBrushTool('rect-brush')}
+                  onClick={() => {
+                    setShowBrushSizeMenu(false);
+                    setBrushTool('rect-brush');
+                  }}
+                  title="Rectángulo de niebla"
+                  aria-label="Rectángulo"
+                  style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', padding: '5px 10px' }}
                 >
-                  ▭
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <rect x="3" y="5" width="18" height="14" rx="1.5" />
+                  </svg>
                 </button>
                 <button
                   type="button"
                   className={`canvas-btn ${brushTool === 'pan' ? 'active' : ''}`}
-                  onClick={() => setBrushTool('pan')}
+                  onClick={() => {
+                    setShowBrushSizeMenu(false);
+                    setBrushTool('pan');
+                  }}
                 >
                   Mover
                 </button>
               </div>
 
               <div className="canvas-btn-group">
-                <button type="button" className={`canvas-btn ${brushSize === 12 ? 'active' : ''}`} onClick={() => setBrushSize(12)}>
-                  S
-                </button>
-                <button type="button" className={`canvas-btn ${brushSize === 25 ? 'active' : ''}`} onClick={() => setBrushSize(25)}>
-                  M
-                </button>
-                <button type="button" className={`canvas-btn ${brushSize === 45 ? 'active' : ''}`} onClick={() => setBrushSize(45)}>
-                  L
-                </button>
+                {(() => {
+                  const curOpt = BRUSH_SIZE_OPTIONS.find((o) => o.size === brushSize) || BRUSH_SIZE_OPTIONS[1];
+                  return (
+                    <div style={{ position: 'relative', display: 'inline-flex' }}>
+                      <button
+                        type="button"
+                        className={`canvas-btn ${showBrushSizeMenu ? 'active' : ''}`}
+                        onClick={() => setShowBrushSizeMenu((v) => !v)}
+                        title={`Grosor del trazo: ${curOpt.label}`}
+                        aria-label="Grosor del trazo"
+                        aria-expanded={showBrushSizeMenu}
+                        style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '5px 9px', minWidth: '58px', justifyContent: 'space-between' }}
+                      >
+                        <span
+                          style={{
+                            display: 'inline-block',
+                            width: '28px',
+                            height: `${curOpt.barPx}px`,
+                            borderRadius: '999px',
+                            background: 'currentColor',
+                          }}
+                        />
+                        <span style={{ fontSize: '0.68rem', lineHeight: 1 }}>▾</span>
+                      </button>
+                      {showBrushSizeMenu && (
+                        <div
+                          className="calib-popover"
+                          style={{
+                            position: 'absolute',
+                            bottom: 'calc(100% + 6px)',
+                            left: 0,
+                            width: '130px',
+                            padding: '5px',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: '4px',
+                            zIndex: 30,
+                          }}
+                        >
+                          {BRUSH_SIZE_OPTIONS.map((opt) => {
+                            const isSel = brushSize === opt.size;
+                            return (
+                              <button
+                                key={opt.size}
+                                type="button"
+                                className={`canvas-btn ${isSel ? 'active' : ''}`}
+                                onClick={() => {
+                                  setBrushSize(opt.size);
+                                  setShowBrushSizeMenu(false);
+                                }}
+                                title={opt.label}
+                                aria-label={opt.label}
+                                style={{
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                  width: '100%',
+                                  minHeight: '26px',
+                                  padding: '4px 8px',
+                                }}
+                              >
+                                <span
+                                  style={{
+                                    display: 'block',
+                                    width: '100%',
+                                    height: `${opt.barPx}px`,
+                                    borderRadius: '999px',
+                                    background: 'currentColor',
+                                  }}
+                                />
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
                 <button type="button" className={`canvas-btn ${showTokens ? 'active' : ''}`} onClick={() => setShowTokens((v) => !v)}>
                   PJ
                 </button>

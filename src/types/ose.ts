@@ -134,6 +134,9 @@ export interface CharacterState {
   statsLocked?: boolean;
   portraitUrl?: string;
   background?: string;
+  pregenId?: string;
+  selectedMeleeName?: string;
+  selectedMissileName?: string;
 }
 
 export interface SpellDefinition {
@@ -169,6 +172,8 @@ export interface BestiaryMonster {
   px: string;
   na: string;
   tt: string;
+  gridSize?: number; // Casillas ocupadas (1 = 1x1, 2 = 2x2, 3 = 3x3, 4 = 4x4)
+  portraitUrl?: string;
   notas?: string[];
 }
 
@@ -179,12 +184,79 @@ export interface TreasureItem {
   descripcion: string[];
 }
 
+export type SaveCode = 'M' | 'V' | 'P' | 'A' | 'H';
+
+export type AoeShapeKind = 'single' | 'line' | 'cone' | 'sphere' | 'aura';
+
+export interface AoeSpec {
+  shape: AoeShapeKind;
+  rangeFt: number;
+  widthFt?: number;
+  radiusFt?: number;
+  centeredOnCaster?: boolean;
+}
+
+export type SaveOutcomeEffect =
+  | 'half_damage'
+  | 'negate_damage'
+  | 'sleep'
+  | 'paralyze'
+  | 'petrify'
+  | 'charm'
+  | 'blind'
+  | 'stun'
+  | 'nausea'
+  | 'fright'
+  | 'confusion'
+  | 'entangle'
+  | 'death'
+  | 'amnesia';
+
+export interface SaveSpec {
+  saveType: SaveCode;
+  saveMod?: number;
+  effectOnFail: SaveOutcomeEffect;
+  damageFormula?: string; // 'CURRENT_HP' or dice formula like '3d6', '5d6'
+  damagePerLevel?: boolean;
+  halfOnSave?: boolean;
+  autoHit?: boolean;
+  onMeleeHitOnly?: boolean;
+  elfImmune?: boolean;
+  maxTargetHd?: number;
+  debuffEffect?: {
+    name: string;
+    ac?: number;
+    atk?: number;
+    dmg?: number;
+    save?: number;
+    duration: number | null;
+    unit: 'turns' | 'rounds';
+  };
+  aoe?: AoeSpec;
+  summary: string;
+}
+
+export interface SavePromptTargetEntry {
+  combatantId: string;
+  peerId?: string | null;
+  name: string;
+  isPc: boolean;
+  isHumanRemote: boolean;
+  saveType: SaveCode;
+  saveTarget: number;
+  saveMod: number;
+  status: 'pending' | 'passed' | 'failed';
+  roll?: number;
+  total?: number;
+}
+
 export interface MonsterAttackOption {
   name: string;
   dmg: string;
   count: number; // e.g. 2 for "2 x garra (1d6)"
   isMelee: boolean;
   isMissile: boolean;
+  isSpecialArea?: boolean;
   bonus: number;
   extraDmg?: number;
   reqAmmo?: string | null;
@@ -207,7 +279,7 @@ export interface CombatDeclaration {
 }
 
 export interface PlannedAction {
-  type: 'melee' | 'missile' | 'spell' | 'turn_undead' | 'flee' | 'retreat' | 'pickup' | 'loot';
+  type: 'melee' | 'missile' | 'spell' | 'turn_undead' | 'flee' | 'retreat' | 'pickup' | 'loot' | 'stabilize';
   weaponName?: string;
   targetId?: string | null;
   targetName?: string;
@@ -249,11 +321,13 @@ export interface Combatant {
   selectedAttackIdx: number;
   spells: string[];
   speedFeet: number; // Encounter movement speed (e.g. 40')
+  explorationSpeedFeet?: number; // Exploration movement speed (e.g. 120', used for Flee / Evasion)
   movementTotal: number;
   movementRemaining: number;
   movementSpentThisRound: number;
   x: number;
   y: number;
+  gridSize?: number;
   roundStartX: number;
   roundStartY: number;
   zone: number; // 0 = melee, 1 = missile, 2 = far
@@ -267,9 +341,11 @@ export interface Combatant {
   plannedAction: PlannedAction | null;
   isLeader: boolean;
   isFleeing: boolean;
+  hasFled?: boolean;
   fleeAnnounced?: boolean;
   isDead: boolean;
   isAtDeathsDoor?: boolean;
+  isStabilized?: boolean;
   isAsleep: boolean;
   isParalyzed: boolean;
   isHeld?: boolean;
@@ -347,6 +423,11 @@ export interface GridCalibration {
   fogShapes: FogShape[];
   walls?: MapWallSegment[];
   collisionShapes?: MapCollisionShape[];
+  collisionDefaultBlocked?: boolean;
+  /** Saved party spawn point (image pixels) for this map */
+  partySpawn?: { x: number; y: number } | null;
+  /** Prepared enemies/NPCs belonging specifically to this map */
+  stagedTokens?: Combatant[];
 }
 
 export interface GroundItem {
@@ -377,6 +458,7 @@ export interface ConnectedPlayer {
   ba: number;
   saves: string;
   speedFeet: number;
+  explorationSpeedFeet?: number;
   shieldBonus: number;
   fatigue: number;
   weightMo: number;
@@ -394,6 +476,8 @@ export interface ConnectedPlayer {
   isRetainer?: boolean;
   savedSnapshot?: CharacterState;
   portraitUrl?: string;
+  pregenId?: string;
+  clientPersistentId?: string;
 }
 
 export interface MasterClock {
@@ -411,6 +495,28 @@ export interface DieRender {
   tone?: 'ally' | 'enemy' | 'neutral';
 }
 
+export interface DiceDuelParticipant {
+  id?: string;
+  name: string;
+  isPc: boolean;
+  isNpcAlly?: boolean;
+  accentColor?: string;
+  dead?: boolean;
+}
+
+export type DiceDuelWeaponKind = 'sword' | 'dagger' | 'axe' | 'hammer' | 'spear' | 'bow' | 'magic' | 'claw' | 'holy';
+
+export interface DiceDuelClash {
+  outcome: 'hit' | 'crit' | 'miss' | 'fumble' | 'sleep' | 'turn';
+  attacker: DiceDuelParticipant;
+  target: DiceDuelParticipant;
+  extraTargets?: DiceDuelParticipant[];
+  statusBadge?: 'sleep' | 'turn';
+  weaponKind?: DiceDuelWeaponKind;
+  weaponLabel?: string;
+  damageAmount?: number;
+}
+
 export interface DiceNarrative {
   id: string;
   title: string;
@@ -419,6 +525,7 @@ export interface DiceNarrative {
   statusType?: 'success' | 'failure' | 'neutral';
   dice: DieRender[];
   totalValue?: string | number;
+  duelClash?: DiceDuelClash;
   versusRolls?: {
     leftLabel: string;
     leftValue: string | number;

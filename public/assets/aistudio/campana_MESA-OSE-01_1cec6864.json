@@ -1,0 +1,122 @@
+{
+  "version": "ose-vtt-2026",
+  "room": "MESA-OSE-01",
+  "masterClock": {
+    "day": 1,
+    "hour": 8,
+    "minute": 0,
+    "fatigue": 0,
+    "encounterCounter": 0
+  },
+  "combatants": [],
+  "groundItems": [],
+  "gridCal": {
+    "url": "/assets/adventure/dungeon_map.png",
+    "naturalWidth": 1640,
+    "naturalHeight": 1720,
+    "gridColumns": 41,
+    "gridRows": 43,
+    "cellWidthPx": 40,
+    "cellHeightPx": 40,
+    "originOffsetX": 0,
+    "originOffsetY": 0,
+    "lockAspect": true,
+    "gridColor": "#000000",
+    "gridOpacity": 0.35,
+    "showGrid": true,
+    "snapToGrid": true,
+    "scaleFeet": 10,
+    "fogEnabled": false,
+    "fogShapes": [],
+    "playerUrl": "/assets/adventure/dungeon_map_player.png",
+    "walls": [],
+    "collisionShapes": [],
+    "collisionDefaultBlocked": false
+  },
+  "favoriteLists": {
+    "all": {
+      "name": "Bestiario Completo (Todas las categorías)",
+      "monsters": []
+    },
+    "fav_1797473669260": {
+      "name": "St",
+      "monsters": []
+    },
+    "quickstart_lorgg": {
+      "name": "Los Santuarios de Lodo de Lorgg (Inicio)",
+      "monsters": [
+        "Esqueleto de simio",
+        "Gullygug (Guerrero)",
+        "Gullygug (Patrón)",
+        "Bulba (Vigía Gullygug)",
+        "Korro el Resplandeciente (Jefe)",
+        "Rana gigante venenosa",
+        "Bubbo el Gnomo",
+        "Lorggoide",
+        "Ciempiés olvidadizo"
+      ]
+    }
+  },
+  "logs": [
+    {
+      "id": "1797952538865_0.0336842864257455",
+      "time": "16:15",
+      "text": "[GRID] Calibración guardada (41×43, celda 40×40px).",
+      "cls": "sys-msg"
+    },
+    {
+      "id": "1797952517002_0.3734278591492486",
+      "time": "16:15",
+      "text": "[MAPA DE MÓDULO] \"Mapa de la Mazmorra (Áreas 3–20)\" cargado en tablero táctico.",
+      "cls": "sys-msg"
+    },
+    {
+      "id": "1797952406598_0.659045885861206",
+      "time": "16:13",
+      "text": "[MAPA DE MÓDULO] \"Mapa de Superficie (Áreas 1–2)\" cargado en tablero táctico.",
+      "cls": "sys-msg"
+    },
+    {
+      "id": "1797952375691_0.009418889091617255",
+      "time": "16:12",
+      "text": "[GRID] Calibración guardada (41×43, celda 40×40px).",
+      "cls": "sys-msg"
+    },
+    {
+      "id": "1797952279604_0.20877630927732838",
+      "time": "16:11",
+      "text": "[GRID] Calibración guardada (41×43, celda 40×40px).",
+      "cls": "sys-msg"
+    },
+    {
+      "id": "1797951782560_0.19566482092102178",
+      "time": "16:03",
+      "text": "[MAPA DE MÓDULO] \"Mapa de la Mazmorra (Áreas 3–20)\" cargado en tablero táctico.",
+      "cls": "sys-msg"
+    },
+    {
+      "id": "1797951770145_0.34257294112885184",
+      "time": "16:02",
+      "text": "[MAPA DE MÓDULO] \"Mapa de Superficie (Áreas 1–2)\" cargado en tablero táctico.",
+      "cls": "sys-msg"
+    },
+    {
+      "id": "1797951770032_0.43406798708034033",
+      "time": "16:02",
+      "text": "[MÓDULO PRECARGADO] \"Los Santuarios de Lodo de Lorgg\" listo para jugar (2 mapas, 20 áreas, lista de enemigos y encuentros).",
+      "cls": "sys-msg"
+    },
+    {
+      "id": "1797951750260_0.24348905215480487",
+      "time": "16:02",
+      "text": "[P2P] Sala \"MESA-OSE-01\" iniciada por Árbitro.",
+      "cls": "sys-msg"
+    },
+    {
+      "id": "init",
+      "time": "--:--",
+      "text": "[SISTEMA] Consola del Árbitro iniciada y lista para la sesión.",
+      "cls": "sys-msg"
+    }
+  ]
+}

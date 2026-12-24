@@ -1,4 +1,12 @@
-import type { BestiaryMonster, GridCalibration } from '../types/ose';
+import type { BestiaryMonster, Combatant, GridCalibration } from '../types/ose';
+import {
+  parseMonsterAcAsc,
+  parseMonsterAttacks,
+  parseMonsterExplorationSpeed,
+  parseMonsterGac0Bonus,
+  parseMonsterSpeed,
+} from './oseRules';
+import { QUICKSTART_DUNGEON_COLLISION_SHAPES } from './quickstartDungeonCollision';
 
 export interface ParsedMonsterSpawn {
   name: string;
@@ -42,6 +50,7 @@ export interface ParsedMapEntry {
 export interface ParsedModule {
   title: string;
   subtitle: string;
+  coverUrl?: string;
   chapters: ParsedChapter[];
   maps: ParsedMapEntry[];
 }
@@ -62,6 +71,8 @@ const MON_ESQUELETO_SIMIO: BestiaryMonster = {
   px: '10',
   na: '1d4',
   tt: 'Ninguno',
+  gridSize: 1,
+  portraitUrl: '/assets/adventure/tokens/ape_skeleton.png',
   notas: [
     'No muerto: silencioso. Inmune a efectos biológicos (veneno) y hechizos mentales (hechizar, inmovilizar, dormir).',
   ],
@@ -80,6 +91,8 @@ const MON_GULLYGUG_PATRON: BestiaryMonster = {
   px: '13',
   na: '1d6',
   tt: 'Ninguno',
+  gridSize: 1,
+  portraitUrl: '/assets/adventure/tokens/gullygug.png',
   notas: [
     'Nado 120\' (40\'). Piel camaleónica: sorprende con 1-3 en 1d6.',
     'Cobarde: ordena luchar a sus subordinados y solo ataca si es acorralado.',
@@ -99,6 +112,8 @@ const MON_GULLYGUG_GUERRERO: BestiaryMonster = {
   px: '13',
   na: '1d6+1',
   tt: 'Ninguno',
+  gridSize: 1,
+  portraitUrl: '/assets/adventure/tokens/gullygug_warrior.png',
   notas: [
     'Nado 150\' (50\'). Desarmado: 2 x garra (1d2) + mordisco (1d4+1).',
     'Piel camaleónica: sorprende con 1-3 en 1d6.',
@@ -110,6 +125,7 @@ const MON_BULBA: BestiaryMonster = {
   ...MON_GULLYGUG_GUERRERO,
   nombre: 'Bulba (Vigía Gullygug)',
   ataque: '1 x látigo (1d2)',
+  portraitUrl: '/assets/adventure/tokens/gullygug_bulba.png',
   notas: [
     ...(MON_GULLYGUG_GUERRERO.notas || []),
     'Lleva un silbato para azuzar a las ranas gigantes. Si se ve superada, huye al Área 12.',
@@ -121,6 +137,7 @@ const MON_KORRO: BestiaryMonster = {
   nombre: 'Korro el Resplandeciente (Jefe)',
   ataque: '1 x lanza Matabichos (1d6+2)',
   gac0: '18 [+1]',
+  portraitUrl: '/assets/adventure/tokens/gullygug_korro.png',
   notas: [
     ...(MON_GULLYGUG_GUERRERO.notas || []),
     'Empuña la lanza mágica Matabichos (+1 ataque y daño, +1d6 fuego vs insectos). +1 adicional al daño.',
@@ -140,6 +157,8 @@ const MON_RANA_VENENOSA: BestiaryMonster = {
   px: '16',
   na: '2',
   tt: 'Ninguno',
+  gridSize: 1,
+  portraitUrl: '/assets/adventure/tokens/giant_frog.png',
   notas: [
     'Lengua pegajosa: ataca hasta a 15\'. Si impacta, arrastra a presas hasta tamaño enano a su boca y las muerde.',
     'Veneno: TS contra Muerte/Veneno con bonificador +4 o morir en 1d6 turnos.',
@@ -159,6 +178,8 @@ const MON_BUBBO: BestiaryMonster = {
   px: '10',
   na: '1',
   tt: 'Ninguno',
+  gridSize: 1,
+  portraitUrl: '/assets/adventure/tokens/bubbo.png',
   notas: [
     'Acólito de la sacerdotisa gnoma Gribbl. Oculta a su rana mascota Sombramar bajo su sombrero.',
     'Se une encantado si lo rescatan y pide escolta... pero pretende llevarlos a una trampa (ver Epílogo).',
@@ -169,7 +190,7 @@ const MON_LORGGUIDO: BestiaryMonster = {
   nombre: 'Lorggoide',
   ca: '5 [14]',
   dg: '5',
-  ataque: '1 x pico (1d8) y 4 x tentáculo (1d4)',
+  ataque: '1 x pico (1d8) y 4 x tentáculo (1d4) o 1 x escupitajo ácido (3d6)',
   gac0: '15 [+4]',
   mv: "120' (40')",
   ts: 'M12 V13 P14 A15 H16',
@@ -178,6 +199,8 @@ const MON_LORGGUIDO: BestiaryMonster = {
   px: '300',
   na: '1',
   tt: 'Ninguno',
+  gridSize: 2,
+  portraitUrl: '/assets/adventure/tokens/lorggoid.png',
   notas: [
     'Rutinas de ataque: cada asalto ataca con pico (1d8) + 4 tentáculos (1d4) O escupe ácido (3d6).',
     'Escupitajo ácido: 3 veces/día, alcance 30\'. TS vs Aliento para mitad de daño (3d6).',
@@ -199,15 +222,149 @@ const MON_CIEMPIES_OLVIDADIZO: BestiaryMonster = {
   px: '6',
   na: '1',
   tt: 'Ninguno',
+  gridSize: 1,
+  portraitUrl: '/assets/adventure/tokens/nescient_centipede.png',
   notas: [
     'Veneno amnésico: TS vs Veneno o sufrir amnesia total durante 1d3 turnos.',
     'Afectados no pueden lanzar conjuros y tienen 3-en-6 de vagar sin hacer nada cada turno/asalto.',
   ],
 };
 
+export const QUICKSTART_ADVENTURE_MONSTERS: BestiaryMonster[] = [
+  MON_ESQUELETO_SIMIO,
+  MON_GULLYGUG_GUERRERO,
+  MON_GULLYGUG_PATRON,
+  MON_BULBA,
+  MON_KORRO,
+  MON_RANA_VENENOSA,
+  MON_BUBBO,
+  MON_LORGGUIDO,
+  MON_CIEMPIES_OLVIDADIZO,
+];
+
+function buildStagedMonster(
+  id: string,
+  name: string,
+  monster: BestiaryMonster,
+  hp: number,
+  col: number,
+  row: number,
+  opts?: { isLeader?: boolean; extraLoot?: { name: string; weight: number }[]; centerX?: number; centerY?: number }
+): Combatant {
+  const cellPx = 40;
+  const size = Math.max(1, monster.gridSize || 1);
+  const x = opts?.centerX ?? Math.round((col + size * 0.5) * cellPx);
+  const y = opts?.centerY ?? Math.round((row + size * 0.5) * cellPx);
+  const ac = parseMonsterAcAsc(monster.ca);
+  const speed = parseMonsterSpeed(monster.mv);
+  return {
+    id,
+    peerId: null,
+    name,
+    isPc: false,
+    isRevealed: false,
+    hp,
+    maxHp: hp,
+    ac,
+    thac0Bonus: parseMonsterGac0Bonus(monster.gac0),
+    morale: parseInt(monster.ml, 10) || 7,
+    attacks: parseMonsterAttacks(monster.ataque),
+    selectedAttackIdx: 0,
+    spells: [],
+    speedFeet: speed,
+    explorationSpeedFeet: parseMonsterExplorationSpeed(monster.mv),
+    movementTotal: speed,
+    movementRemaining: speed,
+    movementSpentThisRound: 0,
+    x,
+    y,
+    gridSize: size,
+    roundStartX: x,
+    roundStartY: y,
+    zone: 0,
+    dist: 'Cuerpo a cuerpo',
+    hasActed: false,
+    movedThisTurn: false,
+    movementRevealed: true,
+    damageTakenThisRound: 0,
+    saveFailedThisRound: false,
+    plannedAction: null,
+    isLeader: Boolean(opts?.isLeader),
+    isFleeing: false,
+    isDead: false,
+    isAsleep: false,
+    isParalyzed: false,
+    isPetrified: false,
+    coverLevel: 'none',
+    shieldBonus: 0,
+    baseAc: ac,
+    baseShieldBonus: 0,
+    autoRetreatBonus: false,
+    lootItems: opts?.extraLoot ? [...opts.extraLoot] : [],
+    portraitUrl: monster.portraitUrl,
+    fullStats: monster,
+  };
+}
+
+/**
+ * Pre-placed hidden enemies & NPCs on /assets/adventure/dungeon_map.png
+ * (all coordinates verified walkable inside QUICKSTART_DUNGEON_COLLISION_SHAPES).
+ */
+export const QUICKSTART_DUNGEON_STAGED_TOKENS: Combatant[] = [
+  // Área 5: Esqueletos Enlodados (1 en pasarela + 4 sumergidos en la poza de lodo)
+  buildStagedMonster('qs_a5_ape_1', 'Esqueleto de simio (pasarela)', MON_ESQUELETO_SIMIO, 5, 23, 24),
+  buildStagedMonster('qs_a5_ape_2', 'Esqueleto de simio (poza A)', MON_ESQUELETO_SIMIO, 5, 24, 25),
+  buildStagedMonster('qs_a5_ape_3', 'Esqueleto de simio (poza B)', MON_ESQUELETO_SIMIO, 3, 25, 25),
+  buildStagedMonster('qs_a5_ape_4', 'Esqueleto de simio (poza C)', MON_ESQUELETO_SIMIO, 3, 24, 27),
+  buildStagedMonster('qs_a5_ape_5', 'Esqueleto de simio (poza D)', MON_ESQUELETO_SIMIO, 2, 25, 27),
+  // Área 8: Puesto de Guardia (Bulba + 2 ranas gigantes)
+  buildStagedMonster('qs_a8_bulba', 'Bulba (Vigía Gullygug)', MON_BULBA, 3, 15, 19),
+  buildStagedMonster('qs_a8_frog_1', 'Rana gigante venenosa (A)', MON_RANA_VENENOSA, 5, 14, 19),
+  buildStagedMonster('qs_a8_frog_2', 'Rana gigante venenosa (B)', MON_RANA_VENENOSA, 4, 16, 19),
+  // Área 9: Baños Termales (2 asistentes + 5 patrones gullygug)
+  buildStagedMonster('qs_a9_ast_1', 'Asistente gullygug (A)', MON_GULLYGUG_GUERRERO, 7, 6, 19),
+  buildStagedMonster('qs_a9_ast_2', 'Asistente gullygug (B)', MON_GULLYGUG_GUERRERO, 3, 8, 19),
+  buildStagedMonster('qs_a9_pat_1', 'Patrón gullygug (A)', MON_GULLYGUG_PATRON, 5, 5, 17),
+  buildStagedMonster('qs_a9_pat_2', 'Patrón gullygug (B)', MON_GULLYGUG_PATRON, 3, 6, 17),
+  buildStagedMonster('qs_a9_pat_3', 'Patrón gullygug (C)', MON_GULLYGUG_PATRON, 3, 7, 17),
+  buildStagedMonster('qs_a9_pat_4', 'Patrón gullygug (D)', MON_GULLYGUG_PATRON, 2, 8, 17),
+  buildStagedMonster('qs_a9_pat_5', 'Patrón gullygug (E)', MON_GULLYGUG_PATRON, 1, 9, 17),
+  // Área 10: Gnomo Cautivo
+  buildStagedMonster('qs_a10_bubbo', 'Bubbo el Gnomo', MON_BUBBO, 6, 10, 25),
+  // Área 12: Jefe Gullygug (Korro + 3 guardias + 5 durmientes)
+  buildStagedMonster('qs_a12_korro', 'Korro el Resplandeciente', MON_KORRO, 8, 8, 7, {
+    isLeader: true,
+    extraLoot: [{ name: 'Lanza Matabichos (+1, +1d6 fuego vs insectos)', weight: 30 }],
+  }),
+  buildStagedMonster('qs_a12_grd_1', 'Guardia gullygug (A)', MON_GULLYGUG_GUERRERO, 8, 7, 7),
+  buildStagedMonster('qs_a12_grd_2', 'Guardia gullygug (B)', MON_GULLYGUG_GUERRERO, 7, 9, 7),
+  buildStagedMonster('qs_a12_grd_3', 'Guardia gullygug (C)', MON_GULLYGUG_GUERRERO, 5, 8, 8),
+  buildStagedMonster('qs_a12_slp_1', 'Gullygug durmiente (A)', MON_GULLYGUG_GUERRERO, 4, 7, 6),
+  buildStagedMonster('qs_a12_slp_2', 'Gullygug durmiente (B)', MON_GULLYGUG_GUERRERO, 4, 8, 6),
+  buildStagedMonster('qs_a12_slp_3', 'Gullygug durmiente (C)', MON_GULLYGUG_GUERRERO, 3, 9, 6),
+  buildStagedMonster('qs_a12_slp_4', 'Gullygug durmiente (D)', MON_GULLYGUG_GUERRERO, 2, 10, 6),
+  buildStagedMonster('qs_a12_slp_5', 'Gullygug durmiente (E)', MON_GULLYGUG_GUERRERO, 1, 10, 7),
+  // Área 15: Guarida del Lorggoide (2x2)
+  buildStagedMonster('qs_a15_lorggoid', 'Lorggoide', MON_LORGGUIDO, 22, 33, 10, {
+    extraLoot: [{ name: '257 mo', weight: 257 }],
+  }),
+  // Área 17: Cripta de los Sacerdotes Simio (8)
+  buildStagedMonster('qs_a17_ape_1', 'Esqueleto de simio (cripta 1)', MON_ESQUELETO_SIMIO, 8, 27, 16),
+  buildStagedMonster('qs_a17_ape_2', 'Esqueleto de simio (cripta 2)', MON_ESQUELETO_SIMIO, 8, 28, 16),
+  buildStagedMonster('qs_a17_ape_3', 'Esqueleto de simio (cripta 3)', MON_ESQUELETO_SIMIO, 7, 29, 16),
+  buildStagedMonster('qs_a17_ape_4', 'Esqueleto de simio (cripta 4)', MON_ESQUELETO_SIMIO, 6, 30, 16),
+  buildStagedMonster('qs_a17_ape_5', 'Esqueleto de simio (cripta 5)', MON_ESQUELETO_SIMIO, 4, 27, 17),
+  buildStagedMonster('qs_a17_ape_6', 'Esqueleto de simio (cripta 6)', MON_ESQUELETO_SIMIO, 3, 28, 17),
+  buildStagedMonster('qs_a17_ape_7', 'Esqueleto de simio (cripta 7)', MON_ESQUELETO_SIMIO, 2, 29, 17),
+  buildStagedMonster('qs_a17_ape_8', 'Esqueleto de simio (cripta 8)', MON_ESQUELETO_SIMIO, 1, 30, 17),
+  // Área 20: Cámara Secreta (Ciempiés olvidadizo en Tinaja 2)
+  buildStagedMonster('qs_a20_centipede', 'Ciempiés olvidadizo (Tinaja 2)', MON_CIEMPIES_OLVIDADIZO, 2, 32, 30),
+];
+
 export const QUICKSTART_ADVENTURE_MODULE: ParsedModule = {
   title: 'Los Santuarios de Lodo de Lorgg',
   subtitle: 'Aventura de Inicio Rápido · Old-School Essentials',
+  coverUrl: '/assets/adventure/lorggoid_cover_color.jpg',
   maps: [
     {
       title: 'Mapa de Superficie (Áreas 1–2)',
@@ -225,6 +382,8 @@ export const QUICKSTART_ADVENTURE_MODULE: ParsedModule = {
         scaleFeet: 10,
         snapToGrid: true,
         showGrid: true,
+        gridColor: '#000000',
+        partySpawn: { x: 780, y: 1340 },
       },
     },
     {
@@ -243,6 +402,11 @@ export const QUICKSTART_ADVENTURE_MODULE: ParsedModule = {
         scaleFeet: 10,
         snapToGrid: true,
         showGrid: true,
+        gridColor: '#000000',
+        collisionDefaultBlocked: true,
+        collisionShapes: QUICKSTART_DUNGEON_COLLISION_SHAPES,
+        partySpawn: { x: 820, y: 1300 },
+        stagedTokens: QUICKSTART_DUNGEON_STAGED_TOKENS,
       },
     },
   ],

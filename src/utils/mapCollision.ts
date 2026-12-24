@@ -90,12 +90,13 @@ export function isPointInCollisionShape(x: number, y: number, shape: MapCollisio
 }
 
 /**
- * Evaluates collisionShapes in paint order so later passable shapes override earlier blocked ones.
+ * Evaluates collisionShapes in paint order starting from collisionDefaultBlocked
+ * so later passable/blocked shapes override earlier ones identically in both modes.
  */
 export function isPointBlocked(x: number, y: number, cal: GridCalibration): boolean {
+  let blocked = Boolean(cal.collisionDefaultBlocked);
   const shapes = cal.collisionShapes;
-  if (!shapes || shapes.length === 0) return false;
-  let blocked = false;
+  if (!shapes || shapes.length === 0) return blocked;
   for (const s of shapes) {
     if (isPointInCollisionShape(x, y, s)) {
       blocked = s.blocked;

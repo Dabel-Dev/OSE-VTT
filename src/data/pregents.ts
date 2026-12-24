@@ -88,6 +88,7 @@ export const PREGEN_CHARACTERS: PregenCharacterEntry[] = [
     },
     buildCharacter: (edition) => ({
       id: 'pc_pregen_varus',
+      pregenId: 'qs_varus_cleric',
       name: 'Varus',
       playerName: '',
       charClass: 'clerigo',
@@ -105,6 +106,8 @@ export const PREGEN_CHARACTERS: PregenCharacterEntry[] = [
       encumbranceMode: 'basic',
       selectedArmorName: 'Cota de Placas',
       useShield: true,
+      selectedMeleeName: 'Maza (1d6)',
+      selectedMissileName: '',
       coins: { mp: 0, mo: 18, me: 0, ml: 0, mc: 0 },
       equipment: makeEq('varus', [
         { name: 'Cota de Placas', weight: 500, notes: 'CA 16 · Tachonada con dientes' },
@@ -166,6 +169,7 @@ export const PREGEN_CHARACTERS: PregenCharacterEntry[] = [
     },
     buildCharacter: (edition) => ({
       id: 'pc_pregen_besmar',
+      pregenId: 'qs_besmar_dwarf',
       name: 'Besmar',
       playerName: '',
       charClass: 'enano',
@@ -183,6 +187,8 @@ export const PREGEN_CHARACTERS: PregenCharacterEntry[] = [
       encumbranceMode: 'basic',
       selectedArmorName: 'Cota de Malla',
       useShield: true,
+      selectedMeleeName: 'Lanza (1d6)',
+      selectedMissileName: 'Hacha de mano (1d6) (Arroj.)',
       coins: { mp: 0, mo: 10, me: 0, ml: 0, mc: 0 },
       equipment: makeEq('besmar', [
         { name: 'Cota de Malla', weight: 400, notes: 'CA 14 · Bronce' },
@@ -248,6 +254,7 @@ export const PREGEN_CHARACTERS: PregenCharacterEntry[] = [
     },
     buildCharacter: (edition) => ({
       id: 'pc_pregen_dragonfly',
+      pregenId: 'qs_dragonfly_elf',
       name: 'Dragonfly',
       playerName: '',
       charClass: 'elfo',
@@ -265,13 +272,15 @@ export const PREGEN_CHARACTERS: PregenCharacterEntry[] = [
       encumbranceMode: 'basic',
       selectedArmorName: 'Cota de Malla',
       useShield: true,
+      selectedMeleeName: 'Espada (1d8)',
+      selectedMissileName: 'Arco largo (1d6)',
       coins: { mp: 0, mo: 8, me: 0, ml: 0, mc: 0 },
       equipment: makeEq('dragonfly', [
         { name: 'Cota de Malla', weight: 400, notes: 'CA 14 · Blanco plateado' },
         { name: 'Escudo', weight: 100, notes: '+1 CA · Forma de hoja' },
         { name: 'Espada (1d8)', weight: 60, notes: 'Reluciente' },
         { name: 'Arco largo (1d6)', weight: 30, notes: 'Alcance 210’ · 2 manos' },
-        { name: 'Flechas (x20)', weight: 0, qty: 20, notes: 'Carcaj incluido en el arco' },
+        { name: 'Carcaj (con 20 flechas)', weight: 0, notes: 'Incluido con el arco' },
         { name: 'Mochila', weight: 20, notes: 'Hojas tejidas' },
         { name: 'Libro de conjuros', weight: 10, notes: 'Tapa con cristales incrustados' },
         { name: 'Antorchas (x3)', weight: 30, notes: '1 hora cada una' },
@@ -328,6 +337,7 @@ export const PREGEN_CHARACTERS: PregenCharacterEntry[] = [
     },
     buildCharacter: (edition) => ({
       id: 'pc_pregen_korag',
+      pregenId: 'qs_korag_fighter',
       name: 'Korag',
       playerName: '',
       charClass: 'guerrero',
@@ -345,12 +355,14 @@ export const PREGEN_CHARACTERS: PregenCharacterEntry[] = [
       encumbranceMode: 'basic',
       selectedArmorName: 'Cota de Placas',
       useShield: false,
+      selectedMeleeName: 'Espada a dos manos (1d10)',
+      selectedMissileName: 'Arco corto (1d6)',
       coins: { mp: 0, mo: 10, me: 0, ml: 0, mc: 0 },
       equipment: makeEq('korag', [
         { name: 'Cota de Placas', weight: 500, notes: 'CA 16 · Abollada' },
         { name: 'Espada a dos manos (1d10)', weight: 150, notes: 'Con muescas por cada baja · Lenta' },
         { name: 'Arco corto (1d6)', weight: 30, notes: 'Alcance 150’ · 2 manos' },
-        { name: 'Flechas (x20)', weight: 0, qty: 20, notes: 'Carcaj incluido en el arco' },
+        { name: 'Carcaj (con 20 flechas)', weight: 0, notes: 'Incluido con el arco' },
         { name: 'Mochila', weight: 20, notes: 'Hule impermeable' },
         { name: 'Raciones (7 días)', weight: 200, notes: 'Cecina, frutos secos y tuétano' },
         { name: 'Odre de agua', weight: 10, notes: 'Agua de lluvia' },
@@ -408,6 +420,7 @@ export const PREGEN_CHARACTERS: PregenCharacterEntry[] = [
     },
     buildCharacter: (edition) => ({
       id: 'pc_pregen_erskine',
+      pregenId: 'qs_erskine_halfling',
       name: 'Erskine',
       playerName: '',
       charClass: 'mediano',
@@ -425,6 +438,8 @@ export const PREGEN_CHARACTERS: PregenCharacterEntry[] = [
       encumbranceMode: 'basic',
       selectedArmorName: 'Cota de Malla',
       useShield: true,
+      selectedMeleeName: 'Espada corta (1d6)',
+      selectedMissileName: 'Daga (1d4) (Arroj.)',
       coins: { mp: 0, mo: 12, me: 0, ml: 0, mc: 0 },
       equipment: makeEq('erskine', [
         { name: 'Cota de Malla', weight: 400, notes: 'CA 14 · Oculta bajo ropa remendada' },
@@ -488,6 +503,7 @@ export const PREGEN_CHARACTERS: PregenCharacterEntry[] = [
     },
     buildCharacter: (edition) => ({
       id: 'pc_pregen_janari',
+      pregenId: 'qs_janari_magic_user',
       name: 'Janari',
       playerName: '',
       charClass: 'mago',
@@ -505,6 +521,8 @@ export const PREGEN_CHARACTERS: PregenCharacterEntry[] = [
       encumbranceMode: 'basic',
       selectedArmorName: 'none',
       useShield: false,
+      selectedMeleeName: 'Daga (1d4)',
+      selectedMissileName: 'Daga (1d4) (Arroj.)',
       coins: { mp: 0, mo: 6, me: 0, ml: 0, mc: 0 },
       equipment: makeEq('janari', [
         { name: 'Daga (1d4) (x7)', weight: 70, qty: 7, notes: 'Ocultas en los pliegues de la capa · Arrojadiza 30’' },
@@ -568,6 +586,7 @@ export const PREGEN_CHARACTERS: PregenCharacterEntry[] = [
     },
     buildCharacter: (edition) => ({
       id: 'pc_pregen_zorra',
+      pregenId: 'qs_zorra_thief',
       name: 'Zorra',
       playerName: '',
       charClass: 'ladron',
@@ -585,13 +604,15 @@ export const PREGEN_CHARACTERS: PregenCharacterEntry[] = [
       encumbranceMode: 'basic',
       selectedArmorName: 'Armadura de Cuero',
       useShield: false,
+      selectedMeleeName: 'Espada corta (1d6)',
+      selectedMissileName: 'Arco corto (1d6)',
       coins: { mp: 0, mo: 12, me: 0, ml: 0, mc: 0 },
       equipment: makeEq('zorra', [
         { name: 'Armadura de Cuero', weight: 200, notes: 'CA 12 · Gastada' },
         { name: 'Espada corta (1d6)', weight: 30, notes: 'Curva' },
         { name: 'Daga (1d4) (x3)', weight: 30, qty: 3, notes: 'Una en la bota · Arrojadiza 30’' },
         { name: 'Arco corto (1d6)', weight: 30, notes: 'Alcance 150’ · 2 manos' },
-        { name: 'Flechas (x20)', weight: 0, qty: 20, notes: 'Carcaj incluido en el arco' },
+        { name: 'Carcaj (con 20 flechas)', weight: 0, notes: 'Incluido con el arco' },
         { name: 'Mochila', weight: 20, notes: 'Cuero negro' },
         { name: 'Cuerda (50’)', weight: 50, notes: 'Con garfio' },
         { name: 'Palanca', weight: 20, notes: 'Grabada con calavera y tibias' },
@@ -633,3 +654,95 @@ export function getPregenGroups(edition: RuleEdition = '2026'): { source: string
   }
   return Array.from(map.entries()).map(([source, items]) => ({ source, items }));
 }
+
+const PREGEN_CHAR_ID_MAP: Record<string, string> = {
+  pc_pregen_varus: 'qs_varus_cleric',
+  pc_pregen_besmar: 'qs_besmar_dwarf',
+  pc_pregen_dragonfly: 'qs_dragonfly_elf',
+  pc_pregen_korag: 'qs_korag_fighter',
+  pc_pregen_erskine: 'qs_erskine_halfling',
+  pc_pregen_janari: 'qs_janari_magic_user',
+  pc_pregen_zorra: 'qs_zorra_thief',
+};
+
+export function getPregenIdFromCharacter(char?: { id?: string; pregenId?: string } | null): string | null {
+  if (!char) return null;
+  if (char.pregenId && PREGEN_CHARACTERS.some((p) => p.id === char.pregenId)) {
+    return char.pregenId;
+  }
+  if (char.id && PREGEN_CHAR_ID_MAP[char.id]) {
+    return PREGEN_CHAR_ID_MAP[char.id];
+  }
+  return null;
+}
+
+export function hydratePregenCharacter(char: CharacterState): CharacterState {
+  const pid = getPregenIdFromCharacter(char);
+  if (!pid) return char;
+  const entry = PREGEN_CHARACTERS.find((p) => p.id === pid);
+  if (!entry) return char;
+
+  const isLegacySave = !char.pregenId;
+  const canonical = entry.buildCharacter(char.edition || '2026');
+
+  let equipment = (char.equipment || []).map((item) => ({
+    ...item,
+    equipped: item.equipped !== false,
+  }));
+
+  // Upgrade legacy "Flechas (x20)" row into "Carcaj (con 20 flechas)" if no quiver exists
+  if (isLegacySave && !equipment.some((e) => /carcaj/i.test(e.name))) {
+    equipment = equipment.map((e) => {
+      const m = e.name.match(/^flechas?\s*\(x(\d+)\)$/i);
+      if (m) {
+        return {
+          ...e,
+          name: `Carcaj (con ${m[1]} flechas)`,
+          notes: e.notes || 'Incluido con el arco',
+        };
+      }
+      return e;
+    });
+  }
+
+  let selectedArmorName = char.selectedArmorName;
+  if (isLegacySave && (!selectedArmorName || selectedArmorName === 'none') && canonical.selectedArmorName !== 'none') {
+    const hasArmor = equipment.some((e) => e.name.toLowerCase().includes(canonical.selectedArmorName.toLowerCase()));
+    if (hasArmor) selectedArmorName = canonical.selectedArmorName;
+  }
+
+  let useShield = char.useShield;
+  if (isLegacySave && !useShield && canonical.useShield) {
+    const hasShield = equipment.some((e) => /escudo|rodela|broquel/i.test(e.name));
+    if (hasShield) useShield = true;
+  }
+
+  const selectedMeleeName =
+    isLegacySave && (!char.selectedMeleeName || char.selectedMeleeName === 'Desarmado (1d2)')
+      ? canonical.selectedMeleeName
+      : char.selectedMeleeName || canonical.selectedMeleeName;
+
+  const selectedMissileName =
+    isLegacySave && !char.selectedMissileName
+      ? canonical.selectedMissileName
+      : char.selectedMissileName !== undefined
+        ? char.selectedMissileName
+        : canonical.selectedMissileName;
+
+  const spells =
+    isLegacySave && (!char.spells || char.spells.length === 0) && canonical.spells.length > 0
+      ? canonical.spells
+      : char.spells;
+
+  return {
+    ...char,
+    pregenId: pid,
+    equipment,
+    selectedArmorName: selectedArmorName || canonical.selectedArmorName,
+    useShield,
+    selectedMeleeName,
+    selectedMissileName,
+    spells,
+  };
+}
+

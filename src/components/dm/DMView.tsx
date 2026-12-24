@@ -1,9 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { DramaticBanner, pickEnemyDeathLine, pickPcDeathLine, type DramaticBannerData } from '../common/DramaticBanner';
 import { BESTIARIO } from '../../data/bestiary';
 import { getSpellsDb } from '../../data/spells2026';
 import { TESOROS } from '../../data/treasures';
 import { OSE_2026_HOUSE_RULES_DEFAULT, TESOROS_2026_EXTRA } from '../../data/ose2026';
-import { PREGEN_CHARACTERS } from '../../data/pregents';
+import { PREGEN_CHARACTERS, getPregenIdFromCharacter } from '../../data/pregents';
 import {
   OSE,
   OSE_SHOP_DB,
@@ -14,9 +15,12 @@ import {
   consumeMonsterThrownItem,
   countMonsterAmmo,
   detectCharacterWeapons,
+  evaluateFleeAttempt,
   findSpellData,
+  getCombatantExplorationSpeed,
   getDefaultAmmoForWeapon,
   getEffectiveAbilities,
+  getClassTitle,
   getNarrativeWoundState,
   getWeaponRangeMod,
   isSlowWeapon,
@@ -26,6 +30,7 @@ import {
   parseGridSizeFromFilename,
   parseMonsterAcAsc,
   parseMonsterAttacks,
+  parseMonsterExplorationSpeed,
   parseMonsterGac0Bonus,
   parseMonsterItemEffect,
   parseMonsterSave,
@@ -36,6 +41,7 @@ import {
 } from '../../data/oseRules';
 import {
   QUICKSTART_ADVENTURE_MODULE,
+  QUICKSTART_ADVENTURE_MONSTERS,
   type ParsedChapter,
   type ParsedEventEntry,
   type ParsedMapEntry,
@@ -44,7 +50,9 @@ import {
 } from '../../data/quickstartAdventure';
 import { OSEP2PHost } from '../../services/p2p';
 import type {
+  ActiveEffect,
   BestiaryMonster,
+  CharacterState,
   CombatDeclaration,
   CombatPhase,
   Combatant,
@@ -59,17 +67,53 @@ import type {
   OSE2026HouseRules,
   PlannedAction,
   RuleEdition,
+  SavePromptTargetEntry,
+  SaveSpec,
   SpellDefinition,
   TreasureItem,
 } from '../../types/ose';
-import { BattlemapCanvas, type CroppedSnippetView } from '../battlemap/BattlemapCanvas';
+import { BattlemapCanvas, type AoePreviewOverlay, type CroppedSnippetView } from '../battlemap/BattlemapCanvas';
 import { GridAlignModal } from '../battlemap/GridAlignModal';
 import { HexD20Button } from '../common/HexD20Button';
 import { ThemeSettingsControls } from '../common/ThemeSettingsControls';
+import { PadlockButton, ShieldButton, ParchmentMapButton } from '../battlemap/BattlemapThemedButtons';
 import { ModuleMapPairModal } from './ModuleMapPairModal';
+import { PlayerSheetEditorModal } from './PlayerSheetEditorModal';
 import { CustomDialogModal, type CustomDialogConfig } from '../CustomDialogModal';
 import { DiceOverlay } from '../dice/DiceOverlay';
-import { isMoveBlockedByMap } from '../../utils/mapCollision';
+import {
+  findOccupiedBlocker,
+  getFootprintChebyshevFeet,
+  getMoveChebyshevFeet,
+  getTokenFootprint,
+  getTokenFootprintKey,
+  getTokenGridSize,
+  isFootprintMoveBlockedByMap,
+} from '../../utils/gridFootprint';
+import {
+  findEncounterSpawnPositions,
+  rollEncounterDistance,
+  type EncounterEnvironment,
+} from '../../utils/encounterPlacement';
+import {
+  classifyMonsterAttackSpec,
+  classifySpellSaveAndAoe,
+  findCombatantsInAoe,
+  getCombatantSaveTarget,
+  getSaveCodeLabel,
+  isCombatantElf,
+} from '../../utils/aoeResolver';
+import { getEncounterBandPalette, useThemePrefs } from '../../utils/themePrefs';
+import {
+  BUILT_IN_TOKEN_GALLERY,
+  getMonsterBaseName,
+  loadCustomMonsterTokens,
+  normalizeMonsterTokenKey,
+  processTokenImageFile,
+  resolveMonsterPortraitUrl,
+  saveCustomMonsterToken,
+} from '../../utils/tokenPortraits';
+import { isPointBlocked } from '../../utils/mapCollision';
 
 interface DMViewProps {
   initialRoom?: string;
@@ -90,6 +134,7 @@ interface DMSettings {
   acSystem: 'desc' | 'asc';
   earlyWarning: boolean;
   freeDice: boolean;
+  playerHpVisibility: 'self' | 'party';
 }
 
 interface LogEntry {
@@ -97,6 +142,36 @@ interface LogEntry {
   time: string;
   text: string;
   cls: 'sys-msg' | 'alert-msg' | 'roll-msg' | '';
+}
+
+interface SaveResolutionContinuation {
+  sideToResolve: 'pcs' | 'monsters' | 'slow' | 'both';
+  remainingActorIds: string[];
+  partialActorNextStrike?: { actorId: string; nextStrikeIdx: number } | null;
+  workingList: Combatant[];
+  anySlowDeferred: boolean;
+  deferredMoraleTriggers: { baseType: string; wasLeader: boolean }[];
+  isSimultaneousRound: boolean;
+  currentPhaseSnapshot: CombatPhase;
+  currentRoundSnapshot: number;
+  isSurpriseSingleTurn: boolean;
+}
+
+interface PendingSavePromptState {
+  promptId: string;
+  actorId: string;
+  actorName: string;
+  title: string;
+  sourceName: string;
+  spec: SaveSpec;
+  isSpell: boolean;
+  spellName?: string;
+  casterPeer?: string | null;
+  baseDamageRolled: number;
+  damageRolls: number[];
+  damageFaces: number;
+  targets: SavePromptTargetEntry[];
+  continuation: SaveResolutionContinuation;
 }
 
 const DEFAULT_SETTINGS: DMSettings = {
@@ -109,6 +184,7 @@ const DEFAULT_SETTINGS: DMSettings = {
   acSystem: 'desc',
   earlyWarning: true,
   freeDice: true,
+  playerHpVisibility: 'party',
 };
 
 const DEFAULT_GRID: GridCalibration = {
@@ -157,18 +233,18 @@ function matchBestiaryCategory(monsterName: string, categoryKey: string): boolea
   const n = stripAccents(monsterName);
   switch (categoryKey) {
     case 'humanoides':
-      return /acolito|bandido|bandolero|berserker|bucanero|clarividente|comerciante|enano|elfo|fanatico|gnomo|goblin|gnoll|hobgoblin|hombre lagarto|humano|kobold|mediano|mercader|minotauro|neandertal|noble|nomada|ogro|orco|osgo|pirata|troglodita|veterano/.test(
+      return /acolito|bandido|bandolero|berserker|bucanero|bulba|clarividente|comerciante|enano|elfo|fanatico|gnomo|goblin|gnoll|gullygug|hobgoblin|hombre lagarto|humano|kobold|korro|mediano|mercader|minotauro|neandertal|noble|nomada|ogro|orco|osgo|pirata|troglodita|veterano/.test(
         n
       );
     case 'animales':
-      return /abeja|manada|arana|tarantela|viuda|caballo|camello|ciempi|comadreja|elefante|enjambre|escarabajo|escorpion|estegosaurio|estirge|babuino|leon|pantera|puma|tigre|halcon|hormiga|huron|jabali|camaleon|draco|geco|tuatara|langosta|lobo|huargo|mastodonte|mosca|mula|murcielago|musarana|oso|pteranodon|pterodactilo|rata|rinoceronte|sapo|cascabel|cobra|piton|vibora|titanoterio|triceratops|tyrannosaurus|simio/.test(
+      return /abeja|manada|arana|tarantela|viuda|caballo|camello|ciempi|comadreja|elefante|enjambre|escarabajo|escorpion|estegosaurio|estirge|babuino|leon|pantera|puma|tigre|halcon|hormiga|huron|jabali|camaleon|draco|geco|tuatara|langosta|lobo|huargo|mastodonte|mosca|mula|murcielago|musarana|oso|pteranodon|pterodactilo|rana|rata|rinoceronte|sapo|cascabel|cobra|piton|vibora|titanoterio|triceratops|tyrannosaurus|simio/.test(
         n
       );
     case 'nomuertos':
       return /esqueleto|zombi|necrofago|espectro|fantasma|momia|sombra|throghrin|tumulario|vampiro/.test(n);
     case 'monstruos':
       return (
-        /basilisco|distorsionadora|ciclope|cocatriz|gargola|gigante|gorgona|grifo|guiverno|carronero|purpura|harpia|hidra|hipogrifo|hombre-|manticora|corrosivo|quimera|rhagodessa|roc|treant|troll|unicornio/.test(
+        /basilisco|distorsionadora|ciclope|cocatriz|gargola|gigante|gorgona|grifo|guiverno|carronero|purpura|harpia|hidra|hipogrifo|hombre-|lorggoide|manticora|corrosivo|quimera|rhagodessa|roc|treant|troll|unicornio/.test(
           n
         ) ||
         (n.includes('dragon') && !n.includes('marino'))
@@ -190,17 +266,33 @@ function getFreeCellPos(
   existing: Combatant[],
   baseCol: number,
   baseRow: number,
-  cal: GridCalibration
+  cal: GridCalibration,
+  gridSize?: number
 ): { x: number; y: number } {
   const cw = Math.max(12, cal.cellWidthPx || 40);
   const ch = Math.max(12, cal.lockAspect ? cw : cal.cellHeightPx || cw);
   const ox = cal.originOffsetX || 0;
   const oy = cal.originOffsetY || 0;
-  const occupied = new Set(
-    existing.map((c) => `${Math.floor((c.x - ox) / cw)},${Math.floor((c.y - oy) / ch)}`)
-  );
-  if (!occupied.has(`${baseCol},${baseRow}`)) {
-    return { x: Math.round(ox + (baseCol + 0.5) * cw), y: Math.round(oy + (baseRow + 0.5) * ch) };
+  const size = getTokenGridSize(gridSize);
+  const occupied = new Set<string>();
+  existing.forEach((c) => {
+    const fp = getTokenFootprint(c.x, c.y, c.gridSize, cal);
+    for (let r = fp.startRow; r <= fp.endRow; r++) {
+      for (let col = fp.startCol; col <= fp.endCol; col++) {
+        occupied.add(`${col},${r}`);
+      }
+    }
+  });
+  const isAreaFree = (startCol: number, startRow: number) => {
+    for (let dr = 0; dr < size; dr++) {
+      for (let dc = 0; dc < size; dc++) {
+        if (occupied.has(`${startCol + dc},${startRow + dr}`)) return false;
+      }
+    }
+    return true;
+  };
+  if (isAreaFree(baseCol, baseRow)) {
+    return { x: Math.round(ox + (baseCol + size * 0.5) * cw), y: Math.round(oy + (baseRow + size * 0.5) * ch) };
   }
   for (let r = 1; r <= 24; r++) {
     for (let dc = -r; dc <= r; dc++) {
@@ -208,20 +300,21 @@ function getFreeCellPos(
         if (Math.max(Math.abs(dc), Math.abs(dr)) !== r) continue;
         const col = Math.max(0, baseCol + dc);
         const row = Math.max(0, baseRow + dr);
-        if (!occupied.has(`${col},${row}`)) {
-          return { x: Math.round(ox + (col + 0.5) * cw), y: Math.round(oy + (row + 0.5) * ch) };
+        if (isAreaFree(col, row)) {
+          return { x: Math.round(ox + (col + size * 0.5) * cw), y: Math.round(oy + (row + size * 0.5) * ch) };
         }
       }
     }
   }
-  return { x: Math.round(ox + (baseCol + 0.5) * cw), y: Math.round(oy + (baseRow + 0.5) * ch) };
+  return { x: Math.round(ox + (baseCol + size * 0.5) * cw), y: Math.round(oy + (baseRow + size * 0.5) * ch) };
 }
 
-function getChebyshevFeet(a: { x: number; y: number }, b: { x: number; y: number }, cal: GridCalibration): number {
-  const cw = Math.max(12, cal.cellWidthPx || 40);
-  const ch = Math.max(12, cal.lockAspect ? cw : cal.cellHeightPx || cw);
-  const cells = Math.max(Math.abs(a.x - b.x) / cw, Math.abs(a.y - b.y) / ch);
-  return Math.round(cells * (cal.scaleFeet || 10));
+function getChebyshevFeet(
+  a: { x: number; y: number; gridSize?: number },
+  b: { x: number; y: number; gridSize?: number },
+  cal: GridCalibration
+): number {
+  return getFootprintChebyshevFeet(a, b, cal);
 }
 
 function getCellCoords(x: number, y: number, cal: GridCalibration): { col: number; row: number; key: string } {
@@ -234,17 +327,129 @@ function getCellCoords(x: number, y: number, cal: GridCalibration): { col: numbe
   return { col, row, key: `${col},${row}` };
 }
 
-function isCellOccupiedByLiving(list: Combatant[], moverId: string, x: number, y: number, cal: GridCalibration): Combatant | null {
-  const targetKey = getCellCoords(x, y, cal).key;
-  return (
-    list.find(
-      (o) =>
-        o.id !== moverId &&
-        !o.isDead &&
-        o.hp > 0 &&
-        getCellCoords(o.x, o.y, cal).key === targetKey
-    ) || null
-  );
+function isCellOccupiedByLiving(
+  list: Combatant[],
+  moverId: string,
+  x: number,
+  y: number,
+  cal: GridCalibration,
+  gridSize?: number
+): Combatant | null {
+  const mover = list.find((c) => c.id === moverId);
+  return findOccupiedBlocker(list, moverId, x, y, gridSize ?? mover?.gridSize, cal);
+}
+
+function findEscapeStepOnMap(
+  mover: Combatant,
+  list: Combatant[],
+  enemies: Combatant[],
+  maxFeet: number,
+  cal: GridCalibration
+): { x: number; y: number; distFeet: number } | null {
+  if (maxFeet <= 0) return null;
+  const cw = Math.max(12, cal.cellWidthPx || 40);
+  const ch = Math.max(12, cal.lockAspect ? cw : cal.cellHeightPx || cw);
+  const ox = cal.originOffsetX || 0;
+  const oy = cal.originOffsetY || 0;
+  const scaleFt = Math.max(1, cal.scaleFeet || 10);
+  const maxCols = Math.max(2, cal.gridColumns || 40);
+  const maxRows = Math.max(2, cal.gridRows || 40);
+  const rawCells = Math.floor(maxFeet / scaleFt);
+  const maxCells = rawCells === 0 && mover.movementTotal >= scaleFt ? 1 : rawCells;
+  if (maxCells <= 0) return null;
+
+  const anchorX = typeof mover.roundStartX === 'number' ? mover.roundStartX : mover.x;
+  const anchorY = typeof mover.roundStartY === 'number' ? mover.roundStartY : mover.y;
+  const startCell = getCellCoords(anchorX, anchorY, cal);
+
+  const canStep = (fromCol: number, fromRow: number, toCol: number, toRow: number): boolean => {
+    if (toCol < 0 || toRow < 0 || toCol >= maxCols || toRow >= maxRows) return false;
+    const fx = ox + (fromCol + 0.5) * cw;
+    const fy = oy + (fromRow + 0.5) * ch;
+    const tx = ox + (toCol + 0.5) * cw;
+    const ty = oy + (toRow + 0.5) * ch;
+    if (isFootprintMoveBlockedByMap(fx, fy, tx, ty, mover.gridSize, cal)) return false;
+    const dc = toCol - fromCol;
+    const dr = toRow - fromRow;
+    if (dc !== 0 && dr !== 0) {
+      const b1 = isFootprintMoveBlockedByMap(fx, fy, ox + (fromCol + dc + 0.5) * cw, oy + (fromRow + 0.5) * ch, mover.gridSize, cal);
+      const b2 = isFootprintMoveBlockedByMap(fx, fy, ox + (fromCol + 0.5) * cw, oy + (fromRow + dr + 0.5) * ch, mover.gridSize, cal);
+      if (b1 && b2) return false;
+    }
+    return true;
+  };
+
+  const enemyFootprints = enemies.map((e) => getTokenFootprint(e.x, e.y, e.gridSize, cal));
+  const minDistToEnemy = (col: number, row: number) => {
+    if (enemyFootprints.length === 0) return 99;
+    return Math.min(
+      ...enemyFootprints.map((ef) => {
+        const gc = Math.max(0, ef.startCol - col, col - ef.endCol);
+        const gr = Math.max(0, ef.startRow - row, row - ef.endRow);
+        return Math.max(gc, gr);
+      })
+    );
+  };
+  const isEdge = (col: number, row: number) =>
+    col <= 0 || row <= 0 || col >= maxCols - 1 || row >= maxRows - 1;
+
+  let best = {
+    col: startCell.col,
+    row: startCell.row,
+    steps: 0,
+    enemyDist: minDistToEnemy(startCell.col, startCell.row),
+    edge: isEdge(startCell.col, startCell.row),
+  };
+
+  const visited = new Set<string>([`${startCell.col},${startCell.row}`]);
+  const queue: { col: number; row: number; steps: number }[] = [{ col: startCell.col, row: startCell.row, steps: 0 }];
+  const dirs = [
+    [1, 0], [-1, 0], [0, 1], [0, -1],
+    [1, 1], [1, -1], [-1, 1], [-1, -1],
+  ];
+
+  while (queue.length > 0) {
+    const cur = queue.shift()!;
+    const cx = ox + (cur.col + 0.5) * cw;
+    const cy = oy + (cur.row + 0.5) * ch;
+    const blocker = cur.steps > 0 ? isCellOccupiedByLiving(list, mover.id, cx, cy, cal, mover.gridSize) : null;
+    if (cur.steps > 0 && !blocker) {
+      const eDist = minDistToEnemy(cur.col, cur.row);
+      const edge = isEdge(cur.col, cur.row);
+      const betterDist = eDist > best.enemyDist;
+      const sameDistPreferEdgeOrFurther =
+        eDist === best.enemyDist && ((edge && !best.edge) || (edge === best.edge && cur.steps > best.steps));
+      if (betterDist || sameDistPreferEdgeOrFurther) {
+        best = { col: cur.col, row: cur.row, steps: cur.steps, enemyDist: eDist, edge };
+      }
+    }
+    if (cur.steps >= maxCells) continue;
+    for (const [dc, dr] of dirs) {
+      const nc = cur.col + dc;
+      const nr = cur.row + dr;
+      const nKey = `${nc},${nr}`;
+      if (visited.has(nKey)) continue;
+      if (!canStep(cur.col, cur.row, nc, nr)) continue;
+      const ntx = ox + (nc + 0.5) * cw;
+      const nty = oy + (nr + 0.5) * ch;
+      if (isCellOccupiedByLiving(list, mover.id, ntx, nty, cal, mover.gridSize)) continue;
+      visited.add(nKey);
+      queue.push({ col: nc, row: nr, steps: cur.steps + 1 });
+    }
+  }
+
+  if (best.col === startCell.col && best.row === startCell.row) return null;
+  const x = Math.round(ox + (best.col + 0.5) * cw);
+  const y = Math.round(oy + (best.row + 0.5) * ch);
+  return {
+    x,
+    y,
+    distFeet: Math.max(Math.abs(best.col - startCell.col), Math.abs(best.row - startCell.row)) * scaleFt,
+  };
+}
+
+function evaluateCombatantEscapeOnMap(mover: Combatant, list: Combatant[]) {
+  return evaluateFleeAttempt(mover, list);
 }
 
 function inferSpellEffectKind(spellName: string): PlannedAction['effectKind'] {
@@ -255,6 +460,183 @@ function inferSpellEffectKind(spellName: string): PlannedAction['effectKind'] {
   if (/petrificar/.test(n)) return 'petrify';
   if (/proyectil|bola de fuego|relampago|manos ardientes|causar heridas|dedo de la muerte/.test(n)) return 'damage';
   return 'utility';
+}
+
+const MAP_CALS_STORAGE_KEY = 'ose_dm_map_calibrations_v1';
+
+type SavedMapCalibrationFields = Pick<
+  GridCalibration,
+  | 'naturalWidth'
+  | 'naturalHeight'
+  | 'gridColumns'
+  | 'gridRows'
+  | 'cellWidthPx'
+  | 'cellHeightPx'
+  | 'originOffsetX'
+  | 'originOffsetY'
+  | 'lockAspect'
+  | 'gridColor'
+  | 'gridOpacity'
+  | 'showGrid'
+  | 'snapToGrid'
+  | 'scaleFeet'
+  | 'fogEnabled'
+  | 'fogShapes'
+  | 'walls'
+  | 'collisionShapes'
+  | 'collisionDefaultBlocked'
+  | 'partySpawn'
+  | 'stagedTokens'
+>;
+
+interface MapRuntimeSceneState {
+  partyPositions: Record<string, { x: number; y: number; roundStartX?: number; roundStartY?: number }>;
+  npcs: Combatant[];
+}
+
+const MAP_SCENES_STORAGE_KEY = 'ose_dm_map_scenes_v1';
+
+function extractPersistableCalibration(cal: GridCalibration): SavedMapCalibrationFields {
+  return {
+    naturalWidth: cal.naturalWidth,
+    naturalHeight: cal.naturalHeight,
+    gridColumns: cal.gridColumns,
+    gridRows: cal.gridRows,
+    cellWidthPx: cal.cellWidthPx,
+    cellHeightPx: cal.cellHeightPx,
+    originOffsetX: cal.originOffsetX,
+    originOffsetY: cal.originOffsetY,
+    lockAspect: cal.lockAspect,
+    gridColor: cal.gridColor,
+    gridOpacity: cal.gridOpacity,
+    showGrid: cal.showGrid,
+    snapToGrid: cal.snapToGrid,
+    scaleFeet: cal.scaleFeet,
+    fogEnabled: cal.fogEnabled,
+    fogShapes: Array.isArray(cal.fogShapes) ? [...cal.fogShapes] : [],
+    walls: Array.isArray(cal.walls) ? [...cal.walls] : [],
+    collisionShapes: Array.isArray(cal.collisionShapes) ? [...cal.collisionShapes] : [],
+    collisionDefaultBlocked: Boolean(cal.collisionDefaultBlocked),
+    ...(cal.partySpawn ? { partySpawn: { x: cal.partySpawn.x, y: cal.partySpawn.y } } : {}),
+    ...(Array.isArray(cal.stagedTokens) ? { stagedTokens: cal.stagedTokens.map((t) => ({ ...t })) } : {}),
+  };
+}
+
+function loadSavedMapCalibrations(): Record<string, Partial<SavedMapCalibrationFields>> {
+  try {
+    const raw = localStorage.getItem(MAP_CALS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveMapCalibrationToStorage(cal: GridCalibration): void {
+  if (!cal.url || cal.url.startsWith('data:')) return;
+  try {
+    const all = loadSavedMapCalibrations();
+    all[cal.url] = extractPersistableCalibration(cal);
+    localStorage.setItem(MAP_CALS_STORAGE_KEY, JSON.stringify(all));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function loadSavedMapScenes(): Record<string, MapRuntimeSceneState> {
+  try {
+    const raw = localStorage.getItem(MAP_SCENES_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, MapRuntimeSceneState>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveMapScenesToStorage(scenes: Record<string, MapRuntimeSceneState>): void {
+  try {
+    const clean: Record<string, MapRuntimeSceneState> = {};
+    for (const [k, v] of Object.entries(scenes)) {
+      if (!k || k.startsWith('data:')) continue;
+      clean[k] = v;
+    }
+    localStorage.setItem(MAP_SCENES_STORAGE_KEY, JSON.stringify(clean));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function findSpawnCellNear(
+  existing: Combatant[],
+  spawn: { x: number; y: number } | null | undefined,
+  cal: GridCalibration,
+  gridSize?: number
+): { x: number; y: number } {
+  const cw = Math.max(12, cal.cellWidthPx || 40);
+  const ch = Math.max(12, cal.lockAspect ? cw : cal.cellHeightPx || cw);
+  const ox = cal.originOffsetX || 0;
+  const oy = cal.originOffsetY || 0;
+  const nw = cal.naturalWidth || 800;
+  const nh = cal.naturalHeight || 600;
+  const size = getTokenGridSize(gridSize);
+  const targetX = spawn ? spawn.x : Math.min(nw - cw, Math.max(cw, ox + cw * 1.5));
+  const targetY = spawn ? spawn.y : Math.min(nh - ch, Math.max(ch, oy + ch * 1.5));
+  const baseCol = Math.max(0, Math.floor((targetX - ox) / cw));
+  const baseRow = Math.max(0, Math.floor((targetY - oy) / ch));
+  const maxCol = Math.max(0, Math.floor((nw - ox) / cw) - size);
+  const maxRow = Math.max(0, Math.floor((nh - oy) / ch) - size);
+
+  const occupied = new Set<string>();
+  existing.forEach((c) => {
+    const fp = getTokenFootprint(c.x, c.y, c.gridSize, cal);
+    for (let r = fp.startRow; r <= fp.endRow; r++) {
+      for (let col = fp.startCol; col <= fp.endCol; col++) {
+        occupied.add(`${col},${r}`);
+      }
+    }
+  });
+
+  const isCellValid = (startCol: number, startRow: number, requireWalkable: boolean) => {
+    if (startCol < 0 || startRow < 0 || startCol > maxCol || startRow > maxRow) return false;
+    for (let dr = 0; dr < size; dr++) {
+      for (let dc = 0; dc < size; dc++) {
+        if (occupied.has(`${startCol + dc},${startRow + dr}`)) return false;
+      }
+    }
+    if (requireWalkable) {
+      const cx = ox + (startCol + size * 0.5) * cw;
+      const cy = oy + (startRow + size * 0.5) * ch;
+      if (isPointBlocked(cx, cy, cal)) return false;
+    }
+    return true;
+  };
+
+  for (const requireWalkable of [true, false]) {
+    if (isCellValid(baseCol, baseRow, requireWalkable)) {
+      return {
+        x: Math.round(ox + (baseCol + size * 0.5) * cw),
+        y: Math.round(oy + (baseRow + size * 0.5) * ch),
+      };
+    }
+    for (let r = 1; r <= 18; r++) {
+      for (let dc = -r; dc <= r; dc++) {
+        for (let dr = -r; dr <= r; dr++) {
+          if (Math.max(Math.abs(dc), Math.abs(dr)) !== r) continue;
+          const col = baseCol + dc;
+          const row = baseRow + dr;
+          if (isCellValid(col, row, requireWalkable)) {
+            return {
+              x: Math.round(ox + (col + size * 0.5) * cw),
+              y: Math.round(oy + (row + size * 0.5) * ch),
+            };
+          }
+        }
+      }
+    }
+  }
+  return getFreeCellPos(existing, baseCol, baseRow, cal, size);
 }
 
 export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = false, onToggleDevMode, onChangeEdition, onExitToHub }) => {
@@ -292,6 +674,8 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
   // Login & session
   const [loggedIn, setLoggedIn] = useState(false);
   const [roomInput, setRoomInput] = useState(initialRoom || 'MESA-OSE-01');
+  const roomInputRef = useRef(roomInput);
+  roomInputRef.current = roomInput;
   const [dmName, setDmName] = useState('Árbitro');
   const [p2pStatusText, setP2pStatusText] = useState('0 Jugadores en línea');
 
@@ -311,6 +695,8 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
       return DEFAULT_SETTINGS;
     }
   });
+  const settingsRef = useRef<DMSettings>(settings);
+  settingsRef.current = settings;
   const [houseRules2026, setHouseRules2026] = useState<OSE2026HouseRules>(() => {
     try {
       const saved = localStorage.getItem('ose_dm_rules_2026_v1');
@@ -368,8 +754,16 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
   combatantsRef.current = combatants;
 
   const [groundItems, setGroundItems] = useState<GroundItem[]>([]);
+  const groundItemsRef = useRef<GroundItem[]>([]);
+  groundItemsRef.current = groundItems;
   const [gridCal, setGridCal] = useState<GridCalibration>(DEFAULT_GRID);
+  const gridCalRef = useRef<GridCalibration>(DEFAULT_GRID);
+  gridCalRef.current = gridCal;
+  const mapRuntimeScenesRef = useRef<Record<string, MapRuntimeSceneState>>(loadSavedMapScenes());
   const [snippet, setSnippet] = useState<CroppedSnippetView | null>(null);
+  const snippetRef = useRef<CroppedSnippetView | null>(null);
+  snippetRef.current = snippet;
+  const lastBroadcastSnippetKeyRef = useRef<string>('');
 
   const [playerDecls, setPlayerDecls] = useState<Record<string, CombatDeclaration>>({});
   const playerDeclsRef = useRef<Record<string, CombatDeclaration>>({});
@@ -388,12 +782,34 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
   const [favoriteLists, setFavoriteLists] = useState<Record<string, { name: string; monsters: string[] }>>(() => {
     try {
       const saved = localStorage.getItem('ose_dm_fav_lists_v2');
-      return saved ? JSON.parse(saved) : { all: { name: 'Bestiario Completo (Todas las categorías)', monsters: [] } };
+      const parsed = saved ? (JSON.parse(saved) as Record<string, { name: string; monsters: string[] }>) : {};
+      delete parsed.quickstart_lorgg;
+      return {
+        all: { name: 'Bestiario Completo (Todas las categorías)', monsters: [] },
+        ...parsed,
+      };
     } catch {
-      return { all: { name: 'Bestiario Completo (Todas las categorías)', monsters: [] } };
+      return {
+        all: { name: 'Bestiario Completo (Todas las categorías)', monsters: [] },
+      };
     }
   });
-  const [activeFavList, setActiveFavList] = useState('all');
+  const [activeFavList, setActiveFavList] = useState<string>(() => {
+    try {
+      const savedList = localStorage.getItem('ose_dm_active_fav_list');
+      return savedList && savedList !== 'quickstart_lorgg' ? savedList : 'all';
+    } catch {
+      return 'all';
+    }
+  });
+  const [useActiveListOnly, setUseActiveListOnly] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('ose_dm_fav_list_only');
+      return saved === 'true';
+    } catch {
+      return false;
+    }
+  });
 
   // Module Reader
   const [parsedModule, setParsedModule] = useState<ParsedModule | null>(null);
@@ -421,6 +837,9 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
   const pendingAfterDiceCloseRef = useRef<(() => void) | null>(null);
   const [rollBanner, setRollBanner] = useState<DiceNarrative & { charName: string } | null>(null);
   const [turnBanner, setTurnBanner] = useState<{ side: 'pcs' | 'monsters'; text: string } | null>(null);
+  const [dramaticBanner, setDramaticBanner] = useState<DramaticBannerData | null>(null);
+  const dramaticQueueRef = useRef<DramaticBannerData[]>([]);
+  const dramaticTimerRef = useRef<number | null>(null);
   const [canvasModalMode, setCanvasModalMode] = useState<'calibrate' | 'brush' | 'walls' | null>(null);
   const [dmMapView, setDmMapView] = useState<'marked' | 'clean'>('marked');
   const [mapPairModalState, setMapPairModalState] = useState<{
@@ -430,6 +849,7 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
 
   const [selectedPlayerPeerId, setSelectedPlayerPeerId] = useState<string | null>(null);
   const [fullSheetPeerId, setFullSheetPeerId] = useState<string | null>(null);
+  const [editingSheetPeerId, setEditingSheetPeerId] = useState<string | null>(null);
   const [pGiveItemName, setPGiveItemName] = useState('');
   const [pGiveItemWeight, setPGiveItemWeight] = useState(10);
   const [pGiveCoinsMo, setPGiveCoinsMo] = useState(0);
@@ -444,6 +864,16 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
   const [showStagingModal, setShowStagingModal] = useState(false);
   const [stagingReaction, setStagingReaction] = useState(false);
   const [stagingSurprise, setStagingSurprise] = useState(false);
+  const [stagingEnvironment, setStagingEnvironment] = useState<EncounterEnvironment>('dungeon');
+  const [stagingAutoPlace, setStagingAutoPlace] = useState(true);
+  const { encounterBandColor } = useThemePrefs();
+  const encounterBandPalette = getEncounterBandPalette(encounterBandColor);
+  const [showEncounterBand, setShowEncounterBand] = useState(false);
+  const [selectedMapTokenIds, setSelectedMapTokenIds] = useState<string[]>([]);
+  const [clearMapSelectionSignal, setClearMapSelectionSignal] = useState(0);
+  const [encounterBandTargetFt, setEncounterBandTargetFt] = useState<number | null>(null);
+  const [encounterBandSurprise, setEncounterBandSurprise] = useState(false);
+  const autoPlacedMobIdsRef = useRef<Set<string>>(new Set());
 
   const [showMonsterDeclModal, setShowMonsterDeclModal] = useState(false);
   const [showMoraleModal, setShowMoraleModal] = useState(false);
@@ -462,6 +892,86 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
   const [monsterSpellSearch, setMonsterSpellSearch] = useState<string>('');
   const [spellInfoModal, setSpellInfoModal] = useState<SpellDefinition | null>(null);
   const [monsterTargetPickId, setMonsterTargetPickId] = useState<string | null>(null);
+  const [showMapToolsMenu, setShowMapToolsMenu] = useState(false);
+  const mapToolsMenuRef = useRef<HTMLDivElement | null>(null);
+  const [customMonsterTokens, setCustomMonsterTokens] = useState<Record<string, string>>(() => loadCustomMonsterTokens());
+  const [tokenImagePickerId, setTokenImagePickerId] = useState<string | null>(null);
+  const [tokenPickerApplyAll, setTokenPickerApplyAll] = useState<boolean>(true);
+  const [tokenPickerBusy, setTokenPickerBusy] = useState<boolean>(false);
+  const tokenImageFileRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!showMapToolsMenu) return;
+    const handleOutside = (e: PointerEvent) => {
+      if (mapToolsMenuRef.current && !mapToolsMenuRef.current.contains(e.target as Node)) {
+        setShowMapToolsMenu(false);
+      }
+    };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowMapToolsMenu(false);
+    };
+    window.addEventListener('pointerdown', handleOutside);
+    window.addEventListener('keydown', handleKey);
+    return () => {
+      window.removeEventListener('pointerdown', handleOutside);
+      window.removeEventListener('keydown', handleKey);
+    };
+  }, [showMapToolsMenu]);
+
+  const applyEnemyTokenPortrait = (combatantId: string, nextUrl: string | null) => {
+    const targetTok = combatantsRef.current.find((c) => c.id === combatantId && !c.isPc);
+    if (!targetTok) return;
+    const baseName = getMonsterBaseName(targetTok.name);
+    const baseKey = normalizeMonsterTokenKey(baseName);
+
+    if (tokenPickerApplyAll && baseName) {
+      const nextStore = saveCustomMonsterToken(baseName, nextUrl);
+      setCustomMonsterTokens(nextStore);
+      setCombatants((prev) =>
+        prev.map((c) =>
+          !c.isPc && normalizeMonsterTokenKey(c.name) === baseKey
+            ? { ...c, portraitUrl: nextUrl ? nextUrl : '' }
+            : c
+        )
+      );
+      addLog(
+        nextUrl
+          ? `[TOKEN] Imagen asignada a todos los «${baseName}».`
+          : `[TOKEN] Imagen eliminada para todos los «${baseName}».`,
+        'sys-msg'
+      );
+    } else {
+      setCombatants((prev) =>
+        prev.map((c) => (c.id === combatantId ? { ...c, portraitUrl: nextUrl ? nextUrl : '' } : c))
+      );
+      addLog(
+        nextUrl
+          ? `[TOKEN] Imagen asignada a ${targetTok.name}.`
+          : `[TOKEN] Imagen eliminada de ${targetTok.name}.`,
+        'sys-msg'
+      );
+    }
+    setTokenImagePickerId(null);
+  };
+
+  const handleEnemyTokenFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !tokenImagePickerId) return;
+    setTokenPickerBusy(true);
+    try {
+      const processedUrl = await processTokenImageFile(file);
+      applyEnemyTokenPortrait(tokenImagePickerId, processedUrl);
+    } catch (err) {
+      setDialog({
+        title: 'ERROR DE IMAGEN',
+        message: err instanceof Error ? err.message : 'No se pudo procesar la imagen seleccionada.',
+        mode: 'alert',
+      });
+    } finally {
+      setTokenPickerBusy(false);
+    }
+  };
 
   const [showCustomMonsterModal, setShowCustomMonsterModal] = useState(false);
   const [customMon, setCustomMon] = useState({
@@ -478,6 +988,7 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
     saveA: 15,
     saveH: 16,
     loot: '',
+    gridSize: 1,
   });
 
   const [showTreasureModal, setShowTreasureModal] = useState(false);
@@ -486,6 +997,9 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
   const [treasureGiveTarget, setTreasureGiveTarget] = useState('');
 
   const [showEncounterTableModal, setShowEncounterTableModal] = useState(false);
+  const [pendingSavePrompt, setPendingSavePrompt] = useState<PendingSavePromptState | null>(null);
+  const pendingSavePromptRef = useRef<PendingSavePromptState | null>(null);
+  pendingSavePromptRef.current = pendingSavePrompt;
 
   const gridFileRef = useRef<HTMLInputElement | null>(null);
   const campaignImportRef = useRef<HTMLInputElement | null>(null);
@@ -526,6 +1040,22 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
     }
   }, [favoriteLists]);
 
+  useEffect(() => {
+    try {
+      localStorage.setItem('ose_dm_active_fav_list', activeFavList);
+    } catch {
+      // ignore
+    }
+  }, [activeFavList]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('ose_dm_fav_list_only', String(useActiveListOnly));
+    } catch {
+      // ignore
+    }
+  }, [useActiveListOnly]);
+
   const addLog = (text: string, cls: LogEntry['cls'] = '') => {
     const now = new Date();
     const hh = String(now.getHours()).padStart(2, '0');
@@ -544,8 +1074,38 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
 
   const showTempTurnBanner = (side: 'pcs' | 'monsters', text: string) => {
     setTurnBanner({ side, text });
-    window.setTimeout(() => setTurnBanner(null), 2100);
+    window.setTimeout(() => setTurnBanner(null), 2200);
     hostRef.current?.broadcast({ type: 'TURN_BANNER', payload: { side, text } });
+  };
+
+  const showNextDramaticBanner = () => {
+    if (dramaticTimerRef.current !== null) {
+      window.clearTimeout(dramaticTimerRef.current);
+      dramaticTimerRef.current = null;
+    }
+    const next = dramaticQueueRef.current.shift() || null;
+    setDramaticBanner(next);
+    if (next) {
+      const ms = next.durationMs ?? (next.kind === 'victory' || next.kind === 'tpk' ? 3800 : 2500);
+      dramaticTimerRef.current = window.setTimeout(() => {
+        dramaticTimerRef.current = null;
+        showNextDramaticBanner();
+      }, ms + 60);
+    }
+  };
+
+  const enqueueDramaticBanner = (banner: Omit<DramaticBannerData, 'id'>, broadcast = true) => {
+    const full: DramaticBannerData = {
+      id: `db_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      ...banner,
+    };
+    dramaticQueueRef.current.push(full);
+    if (dramaticTimerRef.current === null) {
+      showNextDramaticBanner();
+    }
+    if (broadcast) {
+      hostRef.current?.broadcast({ type: 'DRAMATIC_BANNER', payload: full });
+    }
   };
 
   const clearSequencePlayback = () => {
@@ -600,6 +1160,7 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
     groundItems?: GroundItem[];
     masterClock?: MasterClock;
     spawnBandActive?: boolean;
+    playerHpVisibility?: 'self' | 'party';
   }) => {
     const host = hostRef.current;
     if (!host) return;
@@ -607,12 +1168,38 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
     const partyList = Object.values(curPlayers)
       .filter((p) => p.isConnected)
       .map((p) => ({ peerId: p.peerId, name: p.name }));
+    const takenPregens = Object.values(curPlayers)
+      .filter((p) => p.isConnected && !p.peerId.startsWith('bot_'))
+      .map((p) => ({
+        pregenId: p.pregenId || getPregenIdFromCharacter(p.savedSnapshot) || '',
+        peerId: p.peerId,
+        name: p.name,
+      }))
+      .filter((t) => Boolean(t.pregenId));
+
+    // Never send full marked DM map image URLs over mobile WebRTC; players render from snippet only!
+    const rawCal = overrides?.gridCalibration ?? gridCalRef.current;
+    const lightGridCal: GridCalibration = {
+      ...rawCal,
+      url: '',
+      playerUrl: undefined,
+    };
+
+    // Only push snippet image when explicitly overridden or changed (avoids saturating mobile WebRTC TURN on every move!)
+    const nextSnippet = overrides?.snippet !== undefined ? overrides.snippet : snippetRef.current;
+    const nextSnippetKey = nextSnippet?.dataUrl
+      ? `${nextSnippet.cropOffsetX}:${nextSnippet.cropOffsetY}:${nextSnippet.cropWidth}x${nextSnippet.cropHeight}:${nextSnippet.dataUrl.length}:${nextSnippet.dataUrl.slice(-32)}`
+      : '';
+    if (overrides?.snippet !== undefined || nextSnippetKey !== lastBroadcastSnippetKeyRef.current) {
+      lastBroadcastSnippetKeyRef.current = nextSnippetKey;
+      host.broadcast({ type: 'SYNC_SNIPPET', payload: { snippet: nextSnippet } });
+    }
 
     host.broadcast({
       type: 'SYNC_STATE',
       payload: {
-        edition,
-        houseRules2026,
+        edition: editionRef.current,
+        houseRules2026: houseRules2026Ref.current,
         combatActive: overrides?.combatActive ?? combatActive,
         phase: overrides?.phase ?? combatPhase,
         roundNumber: overrides?.roundNumber ?? roundNumber,
@@ -621,12 +1208,13 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
         combatants: overrides?.combatants ?? combatantsRef.current,
         activeSide: overrides?.activeSide !== undefined ? overrides.activeSide : activeSide,
         activeActorId: overrides?.activeActorId !== undefined ? overrides.activeActorId : activeActorId,
-        gridCalibration: overrides?.gridCalibration ?? gridCal,
-        snippet: overrides?.snippet !== undefined ? overrides.snippet : snippet,
+        gridCalibration: lightGridCal,
         groundItems: overrides?.groundItems ?? groundItems,
         partyList,
+        takenPregens,
         masterClock: overrides?.masterClock ?? masterClock,
         spawnBandActive: overrides?.spawnBandActive ?? spawnBandActive,
+        playerHpVisibility: overrides?.playerHpVisibility ?? settingsRef.current.playerHpVisibility,
       },
     });
   };
@@ -636,7 +1224,7 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
     if (!loggedIn) return;
     syncStateToPlayers();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loggedIn, edition, houseRules2026, combatActive, combatPhase, roundNumber, isFreeSurpriseRound, roundIsSimultaneous, activeSide, activeActorId, combatants, groundItems, gridCal, snippet, masterClock, spawnBandActive, players]);
+  }, [loggedIn, edition, houseRules2026, combatActive, combatPhase, roundNumber, isFreeSurpriseRound, roundIsSimultaneous, activeSide, activeActorId, combatants, groundItems, gridCal, snippet, masterClock, spawnBandActive, players, settings.playerHpVisibility]);
 
   // =========================================================================
   // P2P SESSION HOST INITIALIZATION
@@ -663,12 +1251,21 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
       onPlayerDisconnect: (peerId) => {
         const disc = playersRef.current[peerId];
         setPlayers((prev) => {
-          if (!prev[peerId]) return prev;
-          return { ...prev, [peerId]: { ...prev[peerId], isConnected: false } };
+          if (!(peerId in prev)) return prev;
+          const next = { ...prev };
+          delete next[peerId];
+          return next;
         });
+        setPlayerDecls((prev) => {
+          if (!(peerId in prev)) return prev;
+          const next = { ...prev };
+          delete next[peerId];
+          return next;
+        });
+        setCombatants((prev) => prev.filter((c) => !c.isPc || c.peerId !== peerId));
         if (disc) {
           addLog(`[DESCONEXIÓN] ${disc.name} se ha desconectado.`, 'alert-msg');
-          if (combatActive) {
+          if (combatActiveRef.current) {
             const reason = `${disc.name} se ha desconectado durante la partida.`;
             setPausedText(reason);
             hostRef.current?.broadcast({ type: 'SESSION_PAUSE', payload: { reason } });
@@ -683,8 +1280,80 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
             const snap = p.charSnapshot;
             const comp = p.computed;
             if (!snap || !comp) return;
+            const incomingPregenId = getPregenIdFromCharacter(snap);
+            const clientPersistentId = (p.clientPersistentId as string) || '';
+            const incomingName = typeof snap.name === 'string' ? snap.name.trim() : '';
+            const isGenericName = !incomingName || incomingName.toLowerCase() === 'aventurero';
+
+            // Check if this is an existing player reconnecting on a fresh socket
+            const existingEntry = Object.values(playersRef.current).find((pl) => {
+              if (pl.peerId === peerId) return true;
+              if (clientPersistentId && pl.clientPersistentId && pl.clientPersistentId === clientPersistentId) return true;
+              // Allow name-based reattach only when the old record is offline or lacks a conflicting device id
+              if (
+                !isGenericName &&
+                pl.name === incomingName &&
+                (!pl.isConnected || !pl.clientPersistentId || !clientPersistentId)
+              ) {
+                return true;
+              }
+              return false;
+            });
+
+            if (existingEntry && existingEntry.peerId !== peerId) {
+              const oldPeer = existingEntry.peerId;
+              setPlayers((prev) => {
+                const next = { ...prev };
+                delete next[oldPeer];
+                return next;
+              });
+              if (playerDeclsRef.current[oldPeer]) {
+                const oldDecl = playerDeclsRef.current[oldPeer];
+                setPlayerDecls((prev) => {
+                  const copy = { ...prev };
+                  copy[peerId] = oldDecl;
+                  delete copy[oldPeer];
+                  return copy;
+                });
+              }
+            } else if (!existingEntry && incomingPregenId) {
+              // Real duplicate conflict check against any other connected player
+              const conflict = Object.values(playersRef.current).find(
+                (pl) =>
+                  pl.isConnected &&
+                  !pl.peerId.startsWith('bot_') &&
+                  pl.peerId !== peerId &&
+                  (pl.pregenId || getPregenIdFromCharacter(pl.savedSnapshot)) === incomingPregenId
+              );
+              if (conflict) {
+                const takenIds = Array.from(
+                  new Set(
+                    Object.values(playersRef.current)
+                      .filter((pl) => pl.isConnected && !pl.peerId.startsWith('bot_'))
+                      .map((pl) => pl.pregenId || getPregenIdFromCharacter(pl.savedSnapshot) || '')
+                      .filter(Boolean)
+                      .concat(incomingPregenId)
+                  )
+                );
+                hostRef.current?.sendTo(peerId, {
+                  type: 'PREGEN_TAKEN_REJECT',
+                  payload: {
+                    pregenId: incomingPregenId,
+                    charName: snap.name || conflict.name || 'este personaje',
+                    takenPregenIds: takenIds,
+                    roomCode: roomInputRef.current,
+                  },
+                });
+                addLog(
+                  `[DUPLICADO] Otro jugador intentó sincronizar con "${snap.name || incomingPregenId}", pero ya está ocupado por un compañero.`,
+                  'alert-msg'
+                );
+                return;
+              }
+            }
             const nextPlayer: ConnectedPlayer = {
               peerId,
+              clientPersistentId: clientPersistentId || undefined,
               name: snap.name || 'Aventurero',
               charClass: snap.charClass,
               level: snap.level || 1,
@@ -697,6 +1366,7 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
               ba: comp.ba ?? 0,
               saves: comp.saves || 'M12 V13 P14 A15 H16',
               speedFeet: comp.speedFeet || 40,
+              explorationSpeedFeet: comp.explorationSpeedFeet ?? (comp.speedFeet || 40) * 3,
               shieldBonus: comp.shieldBonus || 0,
               fatigue: snap.fatigue || 0,
               weightMo: comp.weightMo || 0,
@@ -712,37 +1382,50 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
               isRetainer: Boolean(snap.isRetainer),
               savedSnapshot: snap,
               portraitUrl: snap.portraitUrl || undefined,
+              pregenId: incomingPregenId || undefined,
             };
             setPlayers((prev) => ({ ...prev, [peerId]: nextPlayer }));
 
             // Sync or spawn player combatant token using canonical acAsc!
-            const useDeathsDoor = edition === '2026' && houseRules2026.deathsDoor;
+            const useDeathsDoor = Boolean(houseRules2026Ref.current.deathsDoor);
             setCombatants((prev) => {
-              const idx = prev.findIndex((c) => c.isPc && (c.peerId === peerId || c.id === `pc_${peerId}`));
+              const idx = prev.findIndex(
+                (c) =>
+                  c.isPc &&
+                  (c.peerId === peerId ||
+                    c.id === `pc_${peerId}` ||
+                    (existingEntry && c.peerId === existingEntry.peerId) ||
+                    (!isGenericName && existingEntry && c.name === incomingName))
+              );
               if (idx >= 0) {
                 const copy = [...prev];
                 const old = copy[idx];
                 copy[idx] = {
                   ...old,
+                  id: `pc_${peerId}`,
+                  peerId,
                   name: nextPlayer.name,
                   hp: nextPlayer.hp,
                   maxHp: nextPlayer.maxHp,
                   ac: nextPlayer.acAsc, // ALWAYS canonical ascending AC
                   thac0Bonus: nextPlayer.ba,
                   speedFeet: nextPlayer.speedFeet,
+                  explorationSpeedFeet: nextPlayer.explorationSpeedFeet,
                   movementTotal: nextPlayer.speedFeet,
                   shieldBonus: nextPlayer.shieldBonus,
                   spells: (nextPlayer.spells || []).map((s) => s.displayName),
                   effects: nextPlayer.effects,
                   isDead: useDeathsDoor ? nextPlayer.hp <= -10 : nextPlayer.hp <= 0,
                   isAtDeathsDoor: useDeathsDoor ? nextPlayer.hp <= 0 && nextPlayer.hp > -10 : false,
+                  isStabilized: nextPlayer.hp > 0 ? false : old.isStabilized,
                   fullStats: { ts: nextPlayer.saves },
                   portraitUrl: nextPlayer.portraitUrl,
                 };
                 return copy;
               }
-              const pcCount = prev.filter((c) => c.isPc).length;
-              const pos = getFreeCellPos(prev, 1, 1 + pcCount, gridCal);
+              const pos = gridCalRef.current.partySpawn
+                ? findSpawnCellNear(prev, gridCalRef.current.partySpawn, gridCalRef.current)
+                : getFreeCellPos(prev, 1, 1 + prev.filter((c) => c.isPc).length, gridCalRef.current);
               const pcToken: Combatant = {
                 id: `pc_${peerId}`,
                 peerId,
@@ -759,6 +1442,7 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
                 selectedAttackIdx: 0,
                 spells: (nextPlayer.spells || []).map((s) => s.displayName),
                 speedFeet: nextPlayer.speedFeet,
+                explorationSpeedFeet: nextPlayer.explorationSpeedFeet,
                 movementTotal: nextPlayer.speedFeet,
                 movementRemaining: nextPlayer.speedFeet,
                 movementSpentThisRound: 0,
@@ -793,7 +1477,22 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
             });
 
             if (env.type === 'PLAYER_REGISTER') {
-              addLog(`[PJ CONECTADO] ${nextPlayer.name} (${OSE.gCombat(nextPlayer.charClass, nextPlayer.level).b >= 0 ? '+' : ''}${nextPlayer.ba}, CA ${nextPlayer.acAsc}).`, 'sys-msg');
+              hostRef.current?.sendTo(peerId, {
+                type: 'SYNC_SNIPPET',
+                payload: { snippet: snippetRef.current?.dataUrl ? snippetRef.current : null },
+              });
+              if (
+                combatActiveRef.current &&
+                combatPhaseRef.current === 'declaration' &&
+                !playerDeclsRef.current[peerId] &&
+                nextPlayer.hp > 0
+              ) {
+                hostRef.current?.sendTo(peerId, {
+                  type: 'OPEN_DECLARATION_MODAL',
+                  payload: { round: roundNumberRef.current },
+                });
+              }
+              addLog(`[PJ CONECTADO] ${nextPlayer.name} (${OSE.gCombat(nextPlayer.charClass, nextPlayer.level, editionRef.current).b >= 0 ? '+' : ''}${nextPlayer.ba}, CA ${nextPlayer.acAsc}).`, 'sys-msg');
             }
             break;
           }
@@ -834,23 +1533,26 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
             if (combatPhaseRef.current !== 'declaration') return;
             const decl = p.declaration as CombatDeclaration;
             if (!decl) return;
-            const pcDead = combatantsRef.current.find((c) => c.isPc && c.peerId === peerId && c.isDead);
+            const pcDead = combatantsRef.current.find((c) => c.isPc && (c.peerId === peerId || (decl.charName && c.name === decl.charName)) && c.isDead);
             if (pcDead) return;
             setPlayerDecls((prev) => ({ ...prev, [peerId]: decl }));
             setCombatants((prev) =>
               prev.map((c) => {
-                if (c.peerId !== peerId) return c;
+                if (c.peerId !== peerId && (!decl.charName || !c.isPc || c.name !== decl.charName)) return c;
                 const isAutoLocked = decl.type === 'spell' || decl.type === 'turn_undead';
                 const nextMov = isAutoLocked
                   ? 0
                   : decl.type === 'retreat'
                     ? Math.floor(c.movementTotal / 2)
-                    : c.movementTotal;
+                    : decl.type === 'flee'
+                      ? getCombatantExplorationSpeed(c)
+                      : c.movementTotal;
                 return {
                   ...c,
                   movementRemaining: nextMov,
                   movementSpentThisRound: 0,
                   isFleeing: decl.type === 'flee' ? true : false,
+                  autoRetreatBonus: decl.type === 'retreat' || decl.type === 'flee',
                   hasActed: isAutoLocked,
                   plannedAction:
                     decl.type === 'retreat'
@@ -877,13 +1579,19 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
               })
             );
             const pName = playersRef.current[peerId]?.name || decl.charName || 'PJ';
+            const declActor = combatantsRef.current.find(
+              (c) => c.peerId === peerId || (decl.charName && c.isPc && c.name === decl.charName)
+            );
+            const fleeExpFt = declActor
+              ? getCombatantExplorationSpeed(declActor)
+              : (playersRef.current[peerId]?.explorationSpeedFeet ?? (playersRef.current[peerId]?.speedFeet || 40) * 3);
             const label =
               decl.type === 'spell'
                 ? `Conjuro (${decl.spellName || '?'}${decl.targetName ? ` → ${decl.targetName}` : ''}) [Auto, sin movimiento]`
                 : decl.type === 'retreat'
-                  ? 'Retirada defensiva (1/2 mov, sin ataque)'
+                  ? 'Retirada defensiva (1/2 mov combate, sin ataque)'
                   : decl.type === 'flee'
-                    ? 'Huida (mov completo, enemigos +2 sin escudo)'
+                    ? `Huida (vel. exploración ${fleeExpFt}’, enemigos +2 sin escudo)`
                     : decl.type === 'turn_undead'
                       ? 'Expulsar Muertos [Auto, sin movimiento]'
                       : 'Combate normal';
@@ -901,38 +1609,57 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
             const nx = Number(p.x);
             const ny = Number(p.y);
             if (isNaN(nx) || isNaN(ny)) return;
-            if (combatPhaseRef.current !== 'side1_input' && combatPhaseRef.current !== 'side2_input') return;
+            const outOfCombat = !combatActiveRef.current || combatPhaseRef.current === 'idle';
+            if (!outOfCombat && combatPhaseRef.current !== 'side1_input' && combatPhaseRef.current !== 'side2_input') return;
             setCombatants((prev) => {
-              const mover = prev.find((c) => c.peerId === peerId);
-              if (!mover || mover.isDead || mover.hp <= 0) return prev;
-              const fromKey = getCellCoords(mover.x, mover.y, gridCal).key;
-              const toKey = getCellCoords(nx, ny, gridCal).key;
+              const mover = prev.find((c) => c.peerId === peerId || (p.charName && c.isPc && c.name === p.charName));
+              if (!mover || mover.isDead || mover.hasFled || mover.hp <= 0) return prev;
+              const fromKey = getTokenFootprintKey(mover.x, mover.y, mover.gridSize, gridCalRef.current);
+              const toKey = getTokenFootprintKey(nx, ny, mover.gridSize, gridCalRef.current);
               if (fromKey === toKey) return prev;
+              const blocker = isCellOccupiedByLiving(prev, mover.id, nx, ny, gridCalRef.current, mover.gridSize);
+              if (blocker) {
+                addLog(`[CASILLA OCUPADA] ${mover.name} no puede solaparse con ${blocker.name}.`, 'alert-msg');
+                return prev;
+              }
+              if (isFootprintMoveBlockedByMap(mover.x, mover.y, nx, ny, mover.gridSize, gridCalRef.current)) {
+                addLog(`[OBSTÁCULO] ${mover.name} no puede atravesar una pared o zona intransitable.`, 'alert-msg');
+                return prev;
+              }
+              if (outOfCombat) {
+                return prev.map((c) => {
+                  if (c.id !== mover.id && c.peerId !== peerId && (!p.charName || !c.isPc || c.name !== p.charName)) return c;
+                  return {
+                    ...c,
+                    x: nx,
+                    y: ny,
+                    roundStartX: nx,
+                    roundStartY: ny,
+                    movementSpentThisRound: 0,
+                    movedThisTurn: false,
+                    autoRetreatBonus: false,
+                  };
+                });
+              }
               const startX = typeof mover.roundStartX === 'number' ? mover.roundStartX : mover.x;
               const startY = typeof mover.roundStartY === 'number' ? mover.roundStartY : mover.y;
               const allowedMov = Math.max(0, mover.movementRemaining + mover.movementSpentThisRound);
-              const distFromStart = getChebyshevFeet({ x: startX, y: startY }, { x: nx, y: ny }, gridCal);
+              const distFromStart = getMoveChebyshevFeet({ x: startX, y: startY }, { x: nx, y: ny }, gridCalRef.current);
               if (distFromStart > allowedMov + 1) {
                 addLog(`[MOVIMIENTO BLOQUEADO] ${mover.name} intentó colocarse a ${distFromStart}’ de su posición inicial (máx ${allowedMov}’).`, 'alert-msg');
                 return prev;
               }
-              const blocker = isCellOccupiedByLiving(prev, mover.id, nx, ny, gridCal);
-              if (blocker) {
-                addLog(`[CASILLA OCUPADA] ${mover.name} no puede ocupar la misma casilla que ${blocker.name}.`, 'alert-msg');
-                return prev;
-              }
-              if (isMoveBlockedByMap(mover.x, mover.y, nx, ny, gridCal)) {
-                addLog(`[OBSTÁCULO] ${mover.name} no puede atravesar una pared o zona intransitable.`, 'alert-msg');
-                return prev;
-              }
               return prev.map((c) => {
-                if (c.peerId !== peerId) return c;
+                if (c.id !== mover.id && c.peerId !== peerId && (!p.charName || !c.isPc || c.name !== p.charName)) return c;
                 const nextRem = Math.max(0, allowedMov - distFromStart);
                 const nextSpent = distFromStart;
-                const enemies = prev.filter((o) => o.id !== c.id && o.isPc !== c.isPc && !o.isDead && o.hp > 0);
-                const nearEnemy = enemies.some((o) => getChebyshevFeet({ x: nx, y: ny }, o, gridCal) <= gridCal.scaleFeet * 1.5);
+                const enemies = prev.filter((o) => o.id !== c.id && o.isPc !== c.isPc && (o.isPc || Boolean(o.isRevealed)) && !o.isDead && o.hp > 0);
+                const nearEnemy = enemies.some((o) => getChebyshevFeet({ x: nx, y: ny, gridSize: c.gridSize }, o, gridCalRef.current) <= gridCalRef.current.scaleFeet * 1.5);
                 const declType = playerDeclsRef.current[peerId]?.type;
-                const autoRet = declType !== 'retreat' && declType !== 'flee' && nextSpent > c.movementTotal / 2 && !nearEnemy;
+                const autoRet =
+                  declType === 'flee' ||
+                  c.isFleeing ||
+                  (declType !== 'retreat' && nextSpent > c.movementTotal / 2 && !nearEnemy);
                 return {
                   ...c,
                   x: nx,
@@ -947,33 +1674,113 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
             break;
           }
 
+          case 'TACTICAL_TARGET_PREVIEW': {
+            if (combatPhaseRef.current !== 'side1_input' && combatPhaseRef.current !== 'side2_input') return;
+            const rawAction = (p.action as PlannedAction | null) || null;
+            const previewAction = rawAction?.targetId && !rawAction.targetLockedAt
+              ? { ...rawAction, targetLockedAt: Date.now() }
+              : rawAction;
+            setCombatants((prev) =>
+              prev.map((c) => {
+                if (c.hasActed || c.isDead || c.hp <= 0) return c;
+                if (c.peerId !== peerId && (!p.charName || !c.isPc || c.name !== p.charName)) return c;
+                return { ...c, plannedAction: previewAction };
+              })
+            );
+            break;
+          }
+
           case 'TACTICAL_END_TURN': {
             if (combatPhaseRef.current !== 'side1_input' && combatPhaseRef.current !== 'side2_input') return;
             const rawAction = (p.action as PlannedAction | null) || null;
             const action = rawAction?.targetId && !rawAction.targetLockedAt
               ? { ...rawAction, targetLockedAt: Date.now() }
               : rawAction;
-            const pName = playersRef.current[peerId]?.name || 'PJ';
-            setCombatants((prev) =>
-              prev.map((c) => (c.peerId === peerId ? { ...c, plannedAction: action, hasActed: true } : c))
-            );
+            const pName = playersRef.current[peerId]?.name || p.charName || 'PJ';
+            setCombatants((prev) => {
+              const enemies = prev.filter((o) => !o.isPc && Boolean(o.isRevealed) && !o.isDead && !o.hasFled && o.hp > 0);
+              return prev.map((c) => {
+                if (c.peerId !== peerId && (!p.charName || !c.isPc || c.name !== p.charName)) return c;
+                let nextX = c.x;
+                let nextY = c.y;
+                let nextSpent = c.movementSpentThisRound;
+                let nextRem = c.movementRemaining;
+                let moved = c.movedThisTurn;
+                if (action?.type === 'flee' && c.movementSpentThisRound === 0 && c.movementRemaining > 0) {
+                  const step = findEscapeStepOnMap(c, prev, enemies, c.movementRemaining, gridCalRef.current);
+                  if (step) {
+                    nextX = step.x;
+                    nextY = step.y;
+                    nextSpent = step.distFeet;
+                    nextRem = Math.max(0, c.movementRemaining - step.distFeet);
+                    moved = true;
+                  }
+                }
+                return {
+                  ...c,
+                  x: nextX,
+                  y: nextY,
+                  movementSpentThisRound: nextSpent,
+                  movementRemaining: nextRem,
+                  movedThisTurn: moved,
+                  isFleeing: action?.type === 'flee' ? true : c.isFleeing,
+                  autoRetreatBonus: action?.type === 'flee' || action?.type === 'retreat' ? true : c.autoRetreatBonus,
+                  plannedAction: action,
+                  hasActed: true,
+                };
+              });
+            });
             addLog(`[TURNO PJ] ${pName} confirmó su acción${action?.targetName ? ` contra ${action.targetName}` : ''}.`, 'sys-msg');
+            break;
+          }
+
+          case 'SAVE_RESULT': {
+            const cur = pendingSavePromptRef.current;
+            if (!cur || String(p.promptId || '') !== cur.promptId) break;
+            const cid = String(p.combatantId || '');
+            const passed = Boolean(p.passed);
+            const roll = Number(p.roll) || 0;
+            const total = Number(p.total) || roll;
+            const nextTargets: SavePromptTargetEntry[] = cur.targets.map((t) =>
+              t.combatantId === cid || (t.peerId && t.peerId === peerId)
+                ? { ...t, status: passed ? 'passed' : 'failed', roll, total }
+                : t
+            );
+            const updated: PendingSavePromptState = { ...cur, targets: nextTargets };
+            pendingSavePromptRef.current = updated;
+            setPendingSavePrompt(updated);
+            const entry = nextTargets.find((t) => t.combatantId === cid || (t.peerId && t.peerId === peerId));
+            addLog(
+              `[SALVACIÓN · ${entry?.name || 'PJ'}] 1d20 (${roll}) → ${total} vs ${entry?.saveTarget || '?'}+: ${passed ? 'SALVADO' : 'FALLO'}.`,
+              'roll-msg'
+            );
+            if (nextTargets.every((t) => t.status !== 'pending')) {
+              window.setTimeout(() => finalizePendingSavePrompt(updated), 80);
+            }
             break;
           }
 
           case 'PICKUP_GROUND_ITEM': {
             const itemId = p.itemId;
-            setGroundItems((prev) => {
-              const found = prev.find((it) => it.id === itemId);
-              if (!found) return prev;
-              hostRef.current?.sendTo(peerId, {
-                type: 'GIVE_ITEM',
-                payload: { name: found.name, weight: found.weight },
-              });
-              const pName = playersRef.current[peerId]?.name || 'PJ';
-              addLog(`[BOTÍN] ${pName} recogió del suelo: ${found.name}.${combatActiveRef.current ? ' (Consume su turno)' : ''}`, 'sys-msg');
-              return prev.filter((it) => it.id !== itemId);
+            const found = groundItemsRef.current.find((it) => it.id === itemId);
+            if (!found) break;
+            const pcTok = combatantsRef.current.find((c) => c.isPc && c.peerId === peerId);
+            if (pcTok) {
+              if (pcTok.isDead || pcTok.hasFled || pcTok.hp <= 0) break;
+              const feet = getChebyshevFeet(pcTok, { x: found.x, y: found.y, gridSize: 1 }, gridCalRef.current);
+              const lootRange = Math.max(5, gridCalRef.current.scaleFeet || 10);
+              if (feet > lootRange) {
+                addLog(`[DEMASIADO LEJOS] ${pcTok.name} está a ${feet}’ de ${found.name} (máx ${lootRange}’ cuerpo a cuerpo).`, 'alert-msg');
+                break;
+              }
+            }
+            hostRef.current?.sendTo(peerId, {
+              type: 'GIVE_ITEM',
+              payload: { name: found.name, weight: found.weight },
             });
+            const pName = playersRef.current[peerId]?.name || 'PJ';
+            addLog(`[BOTÍN] ${pName} recogió del suelo: ${found.name}.${combatActiveRef.current ? ' (Consume su turno)' : ''}`, 'sys-msg');
+            setGroundItems((prev) => prev.filter((it) => it.id !== itemId));
             if (combatActiveRef.current) {
               setCombatants((prev) =>
                 prev.map((c) =>
@@ -1020,7 +1827,17 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
             const tag = String(p.itemName || '');
             if (!corpseId || tag === 'NONE') break;
             const corpse = combatantsRef.current.find((c) => c.id === corpseId);
-            if (!corpse || corpse.lootItems.length === 0) break;
+            if (!corpse || corpse.isPc || corpse.isFleeing || corpse.hasFled || !corpse.isDead || corpse.lootItems.length === 0) break;
+            const pcTok = combatantsRef.current.find((c) => c.isPc && c.peerId === peerId);
+            if (pcTok) {
+              if (pcTok.isDead || pcTok.hasFled || pcTok.hp <= 0) break;
+              const feet = getChebyshevFeet(pcTok, corpse, gridCalRef.current);
+              const lootRange = Math.max(5, gridCalRef.current.scaleFeet || 10);
+              if (feet > lootRange) {
+                addLog(`[DEMASIADO LEJOS] ${pcTok.name} está a ${feet}’ de ${corpse.name} (máx ${lootRange}’ cuerpo a cuerpo para saquear).`, 'alert-msg');
+                break;
+              }
+            }
 
             let taken: { name: string; weight: number }[] = [];
             let remaining: { name: string; weight: number }[] = [];
@@ -1185,7 +2002,7 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
     if (!combatActive || activeSide !== 'pcs' || roundIsSimultaneous) return;
     if (combatPhase !== 'side1_input' && combatPhase !== 'side2_input') return;
     if (seqQueueRef.current || isResolvingSequence || diceNarrative) return;
-    const livingPcs = combatants.filter((c) => c.isPc && !c.isDead && c.hp > 0 && !c.isAsleep && !c.isParalyzed && !c.isPetrified);
+    const livingPcs = combatants.filter((c) => c.isPc && !c.isDead && !c.hasFled && c.hp > 0 && !c.isAsleep && !c.isParalyzed && !c.isPetrified);
     if (livingPcs.length === 0) return;
     const allConfirmed = livingPcs.every((pc) => pc.hasActed);
     if (allConfirmed) {
@@ -1212,6 +2029,7 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
           (c) =>
             c.peerId?.startsWith('bot_') &&
             !c.isDead &&
+            !c.hasFled &&
             c.hp > 0 &&
             !c.isAsleep &&
             !c.isParalyzed &&
@@ -1230,6 +2048,7 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
         (c) =>
           c.peerId?.startsWith('bot_') &&
           !c.isDead &&
+          !c.hasFled &&
           c.hp > 0 &&
           !c.isAsleep &&
           !c.isParalyzed &&
@@ -1399,7 +2218,18 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
       (c) => !c.isPc && stripAccents(c.name.replace(/\s*\d+$/, '')) === stripAccents(m.nombre)
     ).length;
     const displayName = `${m.nombre} ${existingSame + 1}`;
-    const pos = getFreeCellPos(combatantsRef.current, 4 + (existingSame % 4), 1 + Math.floor(existingSame / 4), gridCal);
+    const existingUnrevealed = combatantsRef.current.filter((c) => !c.isPc && !c.isRevealed && !c.isDead);
+    const addDistRoll = existingUnrevealed.length === 0 ? rollEncounterDistance(stagingEnvironment, false) : null;
+    const mobSize = getTokenGridSize(m.gridSize);
+    const spawnRes = findEncounterSpawnPositions({
+      count: 1,
+      existing: combatantsRef.current,
+      cal: gridCal,
+      targetDistFt: addDistRoll ? addDistRoll.distanceFt : 60,
+      sizes: [mobSize],
+      clusterNear: existingUnrevealed.length > 0 ? { x: existingUnrevealed[0].x, y: existingUnrevealed[0].y } : null,
+    });
+    const pos = spawnRes.positions[0] || getFreeCellPos(combatantsRef.current, 4 + (existingSame % 4), 1 + Math.floor(existingSame / 4), gridCal, mobSize);
 
     const baseLoot = m.tt && !/^ninguno$/i.test(m.tt) ? [{ name: `Tesoro Tipo ${m.tt}`, weight: 10 }] : [];
     const combinedLoot = [...baseLoot, ...(opts?.extraLoot || [])];
@@ -1419,11 +2249,13 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
       selectedAttackIdx: 0,
       spells: [],
       speedFeet,
+      explorationSpeedFeet: parseMonsterExplorationSpeed(m.mv),
       movementTotal: speedFeet,
       movementRemaining: speedFeet,
       movementSpentThisRound: 0,
       x: pos.x,
       y: pos.y,
+      gridSize: mobSize,
       roundStartX: pos.x,
       roundStartY: pos.y,
       zone: 0,
@@ -1446,10 +2278,18 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
       baseShieldBonus: 0,
       autoRetreatBonus: false,
       lootItems: combinedLoot,
+      portraitUrl: resolveMonsterPortraitUrl(m.nombre, m.portraitUrl, customMonsterTokens),
       fullStats: m,
     };
 
     const baseType = m.nombre.trim();
+    autoPlacedMobIdsRef.current.add(newMob.id);
+    if (addDistRoll) {
+      setEncounterBandTargetFt(addDistRoll.distanceFt);
+      setEncounterBandSurprise(false);
+    }
+    setShowEncounterBand(true);
+    combatantsRef.current = [...combatantsRef.current, newMob];
     setCombatants((prev) => [...prev, newMob]);
     setMoraleTracker((prev) => {
       const cur = prev[baseType] || {
@@ -1462,8 +2302,13 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
       return { ...prev, [baseType]: { ...cur, total: cur.total + 1 } };
     });
 
+    const distNote = addDistRoll
+      ? ` · a ~${spawnRes.averageDistFt}’ de los PJ (${addDistRoll.formulaLabel}${spawnRes.clampedToMap ? ', ajustado al mapa' : ''})`
+      : existingUnrevealed.length > 0
+        ? ` · agrupado con el encuentro`
+        : '';
     addLog(
-      `[BESTIARIO] Añadido "${displayName}" (${rolledHp} PG${opts?.fixedHp ? ' fijos' : ` por ${formula}`}, CA ${acAsc}, GAC0 ${thac0Bonus >= 0 ? `+${thac0Bonus}` : thac0Bonus}).`,
+      `[BESTIARIO] Añadido "${displayName}" (${rolledHp} PG${opts?.fixedHp ? ' fijos' : ` por ${formula}`}, CA ${acAsc}, GAC0 ${thac0Bonus >= 0 ? `+${thac0Bonus}` : thac0Bonus}${distNote}).`,
       'sys-msg'
     );
   };
@@ -1509,7 +2354,18 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
       (c) => !c.isPc && stripAccents(c.name.replace(/\s*\d+$/, '')) === stripAccents(name)
     ).length;
     const displayName = `${name} ${existingSame + 1}`;
-    const pos = getFreeCellPos(combatantsRef.current, 4 + (existingSame % 4), 1, gridCal);
+    const existingUnrevealed = combatantsRef.current.filter((c) => !c.isPc && !c.isRevealed && !c.isDead);
+    const addDistRoll = existingUnrevealed.length === 0 ? rollEncounterDistance(stagingEnvironment, false) : null;
+    const mobSize = getTokenGridSize(customMon.gridSize);
+    const spawnRes = findEncounterSpawnPositions({
+      count: 1,
+      existing: combatantsRef.current,
+      cal: gridCal,
+      targetDistFt: addDistRoll ? addDistRoll.distanceFt : 60,
+      sizes: [mobSize],
+      clusterNear: existingUnrevealed.length > 0 ? { x: existingUnrevealed[0].x, y: existingUnrevealed[0].y } : null,
+    });
+    const pos = spawnRes.positions[0] || getFreeCellPos(combatantsRef.current, 4 + (existingSame % 4), 1, gridCal, mobSize);
 
     const mob: Combatant = {
       id: `mob_${Date.now()}_${Math.floor(Math.random() * 10000)}`,
@@ -1526,11 +2382,13 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
       selectedAttackIdx: 0,
       spells: [],
       speedFeet,
+      explorationSpeedFeet: speedFeet * 3,
       movementTotal: speedFeet,
       movementRemaining: speedFeet,
       movementSpentThisRound: 0,
       x: pos.x,
       y: pos.y,
+      gridSize: mobSize,
       roundStartX: pos.x,
       roundStartY: pos.y,
       zone: 0,
@@ -1553,34 +2411,120 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
       baseShieldBonus: 0,
       autoRetreatBonus: false,
       lootItems,
+      portraitUrl: resolveMonsterPortraitUrl(name, undefined, customMonsterTokens),
       fullStats: { ts: tsStr, gac0: `${19 - thac0Bonus} [${thac0Bonus >= 0 ? `+${thac0Bonus}` : thac0Bonus}]` },
     };
 
     const syncedMob = lootItems.length > 0 ? syncMonsterGear(mob, lootItems) : mob;
+    autoPlacedMobIdsRef.current.add(syncedMob.id);
+    if (addDistRoll) {
+      setEncounterBandTargetFt(addDistRoll.distanceFt);
+      setEncounterBandSurprise(false);
+    }
+    setShowEncounterBand(true);
+    combatantsRef.current = [...combatantsRef.current, syncedMob];
     setCombatants((prev) => [...prev, syncedMob]);
     setShowCustomMonsterModal(false);
-    addLog(`[CRIATURA] Añadida "${displayName}" (${rolledHp} PG, CA ${syncedMob.ac}, Salvaciones ${tsStr}).`, 'sys-msg');
+    const distNote = addDistRoll
+      ? ` · a ~${spawnRes.averageDistFt}’ de los PJ (${addDistRoll.formulaLabel})`
+      : '';
+    addLog(`[CRIATURA] Añadida "${displayName}" (${rolledHp} PG, CA ${syncedMob.ac}, Salvaciones ${tsStr}${distNote}).`, 'sys-msg');
   };
 
   const launchEncounter = () => {
     setShowStagingModal(false);
-    const unrevealed = combatantsRef.current.filter((c) => !c.isPc && !c.isRevealed);
+    const selSet = new Set(selectedMapTokenIds);
+    const unrevealed = combatantsRef.current.filter(
+      (c) => !c.isPc && !c.isRevealed && !c.isDead && selSet.has(c.id)
+    );
     if (unrevealed.length === 0) return;
 
-    // Preserve existing token positions placed by the DM before combat; only auto-place if missing or overlapping
+    if (Boolean(gridCal.url) && (!snippet || !snippet.dataUrl)) {
+      setDialog({
+        title: 'AVISO: FALTA RECORTE DE NIEBLA DE GUERRA',
+        message: 'Estás lanzando un combate en un mapa cargado sin haber enviado un recorte de niebla de guerra a los jugadores (lo que puede exponer todo el mapa por error). ¿Deseas abrir la herramienta de recorte de niebla primero?',
+        mode: 'confirm',
+        confirmLabel: 'Enviar recorte de niebla',
+        cancelLabel: 'Lanzar de todas formas',
+        onConfirm: () => {
+          setDialog(null);
+          setCanvasModalMode('brush');
+        },
+        onCancel: () => {
+          setDialog(null);
+          executeLaunchEncounter(unrevealed, selSet);
+        },
+      } as any);
+      return;
+    }
+
+    executeLaunchEncounter(unrevealed, selSet);
+  };
+
+  const executeLaunchEncounter = (unrevealed: Combatant[], selSet: Set<string>) => {
+    const toLaunchIds = new Set(unrevealed.map((c) => c.id));
+    const wasCombatActive = combatActiveRef.current;
+
+    // Roll surprise before placement only when starting a fresh combat
+    let dmRoll = 0;
+    let pcRoll = 0;
+    let pcSurp = false;
+    let monSurp = false;
+    let hasSurprise = false;
+    if (!wasCombatActive && stagingSurprise) {
+      dmRoll = Math.floor(Math.random() * 6) + 1;
+      pcRoll = Math.floor(Math.random() * 6) + 1;
+      pcSurp = pcRoll <= 2;
+      monSurp = dmRoll <= 2;
+      hasSurprise = pcSurp || monSurp;
+    }
+
+    // Preserve tokens manually moved or pre-positioned on map; only auto-place newly staged (e.g. random encounter) ones
     const placed: Combatant[] = combatantsRef.current.filter((c) => c.isPc || c.isRevealed);
-    let spawnIdx = 0;
-    const nextCombatants = combatantsRef.current.map((c) => {
-      if (!c.isPc && !c.isRevealed) {
-        const hasValidPos = typeof c.x === 'number' && !isNaN(c.x) && typeof c.y === 'number' && !isNaN(c.y);
-        const occupied = hasValidPos ? isCellOccupiedByLiving(placed, c.id, c.x, c.y, gridCal) : null;
-        let finalPos = { x: c.x, y: c.y };
-        if (!hasValidPos || occupied) {
-          const baseCol = 4 + (spawnIdx % 4);
-          const baseRow = Math.floor(spawnIdx / 4);
-          finalPos = getFreeCellPos(placed, baseCol, baseRow, gridCal);
-          spawnIdx++;
+    const toAutoPlaceIds = new Set<string>();
+    unrevealed.forEach((c) => {
+      const hasValidPos = typeof c.x === 'number' && !isNaN(c.x) && typeof c.y === 'number' && !isNaN(c.y);
+      const occupied = hasValidPos ? isCellOccupiedByLiving(placed, c.id, c.x, c.y, gridCal, c.gridSize) : null;
+      const isNewlyStaged = autoPlacedMobIdsRef.current.has(c.id);
+      if (isNewlyStaged && (!hasValidPos || occupied || stagingAutoPlace)) {
+        toAutoPlaceIds.add(c.id);
+      } else {
+        placed.push(c);
+      }
+    });
+
+    const autoPosById = new Map<string, { x: number; y: number }>();
+    let distSummaryLog: string | null = null;
+    if (toAutoPlaceIds.size > 0) {
+      const distRoll = rollEncounterDistance(stagingEnvironment, hasSurprise);
+      const toAutoList = unrevealed
+        .filter((c) => toAutoPlaceIds.has(c.id))
+        .sort((a, b) => getTokenGridSize(b.gridSize) - getTokenGridSize(a.gridSize));
+      const spawnRes = findEncounterSpawnPositions({
+        count: toAutoList.length,
+        existing: placed,
+        cal: gridCal,
+        targetDistFt: distRoll.distanceFt,
+        sizes: toAutoList.map((c) => getTokenGridSize(c.gridSize)),
+      });
+      toAutoList.forEach((c, idx) => {
+        const p = spawnRes.positions[idx];
+        if (p) {
+          autoPosById.set(c.id, { x: p.x, y: p.y });
         }
+      });
+      distSummaryLog = `[DISTANCIA OSE] ${distRoll.formulaLabel}: [${distRoll.dice.join(' + ')}] × 10’ = ${distRoll.distanceFt}’${
+        spawnRes.clampedToMap
+          ? ` (ajustado a ~${spawnRes.averageDistFt}’ según límites/muros del mapa)`
+          : ` (colocados a ~${spawnRes.averageDistFt}’ de los PJ)`
+      }.`;
+    }
+
+    const nextCombatants = combatantsRef.current.map((c) => {
+      if (toLaunchIds.has(c.id)) {
+        autoPlacedMobIdsRef.current.delete(c.id);
+        const mappedPos = autoPosById.get(c.id);
+        const finalPos = mappedPos || { x: c.x, y: c.y };
         const placedMob: Combatant = {
           ...c,
           isRevealed: true,
@@ -1594,11 +2538,15 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
           damageTakenThisRound: 0,
           saveFailedThisRound: false,
           autoRetreatBonus: false,
+          hasFled: false,
           movementRemaining: c.movementTotal,
           movementSpentThisRound: 0,
         };
         placed.push(placedMob);
         return placedMob;
+      }
+      if (wasCombatActive) {
+        return c;
       }
       return {
         ...c,
@@ -1608,6 +2556,8 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
         damageTakenThisRound: 0,
         saveFailedThisRound: false,
         autoRetreatBonus: false,
+        hasFled: false,
+        isFleeing: false,
         movementRemaining: c.movementTotal,
         movementSpentThisRound: 0,
         roundStartX: c.x,
@@ -1615,10 +2565,26 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
       };
     });
 
+    setSelectedMapTokenIds([]);
+    setClearMapSelectionSignal((n) => n + 1);
+    setSpawnBandActive(false);
+    setShowEncounterBand(false);
+    setEncounterBandTargetFt(null);
+    setEncounterBandSurprise(false);
+    combatantsRef.current = nextCombatants;
+    setCombatants(nextCombatants);
+
+    if (distSummaryLog) {
+      addLog(distSummaryLog, 'sys-msg');
+    }
+
+    if (wasCombatActive) {
+      addLog(`[REFUERZOS] Entran en combate: ${unrevealed.map((c) => c.name).join(', ')}.`, 'sys-msg');
+      return;
+    }
+
     felledInSide1Ref.current.clear();
     botAutoTurnKeyRef.current = '';
-    setSpawnBandActive(true);
-    setCombatants(nextCombatants);
     setCombatActive(true);
     setRoundNumber(1);
     setRoundIsSimultaneous(false);
@@ -1628,10 +2594,6 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
     }
 
     if (stagingSurprise) {
-      const dmRoll = Math.floor(Math.random() * 6) + 1;
-      const pcRoll = Math.floor(Math.random() * 6) + 1;
-      const pcSurp = pcRoll <= 2;
-      const monSurp = dmRoll <= 2;
       let msg = `Nadie sorprendido (PJ ${pcRoll} / Enemigos ${dmRoll}). Se inicia el Asalto 1 con normalidad.`;
       let freeSide: 'pcs' | 'monsters' | null = null;
       if (pcSurp && !monSurp) {
@@ -1706,18 +2668,33 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
     // Default any enemy already fleeing (broken morale) to 'flee' declaration
     const defaultMonsterDecls: Record<string, CombatDeclaration> = {};
     const resetList = sourceList.map((c) => {
-      if (!c.isPc && !c.isDead && c.hp > 0 && c.isFleeing) {
+      if (c.hasFled) {
+        return {
+          ...c,
+          hasActed: true,
+          movedThisTurn: false,
+          plannedAction: null,
+          damageTakenThisRound: 0,
+          saveFailedThisRound: false,
+          autoRetreatBonus: false,
+          movementRemaining: 0,
+          movementSpentThisRound: 0,
+        };
+      }
+      const mobStillFleeing = !c.isPc && c.isRevealed && c.isFleeing && !c.isDead;
+      if (mobStillFleeing && c.hp > 0) {
         defaultMonsterDecls[c.id] = { type: 'flee', charName: c.name };
       }
       return {
         ...c,
         hasActed: false,
         movedThisTurn: false,
-        plannedAction: !c.isPc && c.isFleeing && !c.isDead ? ({ type: 'flee' } as PlannedAction) : null,
+        isFleeing: c.isPc ? false : c.isFleeing,
+        plannedAction: mobStillFleeing ? ({ type: 'flee' } as PlannedAction) : null,
         damageTakenThisRound: 0,
         saveFailedThisRound: false,
         autoRetreatBonus: false,
-        movementRemaining: c.movementTotal,
+        movementRemaining: mobStillFleeing ? getCombatantExplorationSpeed(c) : c.movementTotal,
         movementSpentThisRound: 0,
         roundStartX: c.x,
         roundStartY: c.y,
@@ -1735,8 +2712,16 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
     setRoundIsSimultaneous(false);
     setPlayerDecls({});
     setMonsterDecls(defaultMonsterDecls);
+    setPendingSavePrompt(null);
+    pendingSavePromptRef.current = null;
+    hostRef.current?.broadcast({ type: 'SAVE_PROMPT_CANCEL', payload: {} });
+    combatantsRef.current = resetList;
     setCombatants(resetList);
-    hostRef.current?.broadcast({ type: 'OPEN_DECLARATION_MODAL', payload: { round: nextRound } });
+    resetList.forEach((c) => {
+      if (c.isPc && c.peerId && !c.peerId.startsWith('bot_') && !c.hasFled && !c.isDead && c.hp > 0) {
+        hostRef.current?.sendTo(c.peerId, { type: 'OPEN_DECLARATION_MODAL', payload: { round: nextRound } });
+      }
+    });
     botAutoTurnKeyRef.current = '';
     setShowMonsterDeclModal(true);
     addLog(`[ASALTO ${nextRound}] Fase 1: Declaración de hechizos y retiradas (luego nueva iniciativa 1d6).`, 'sys-msg');
@@ -1909,6 +2894,7 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
           ba: cbt.b,
           saves: savesStr,
           speedFeet: speed,
+          explorationSpeedFeet: enc.explorationFt || speed * 3,
           shieldBonus: ac.shieldApplied,
           fatigue: 0,
           weightMo: enc.totalWeightMo,
@@ -1918,7 +2904,9 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
           savedSnapshot: ch,
           portraitUrl: entry.portraitUrl,
         };
-        const pos = getFreeCellPos(nextCombatants, 1, 1 + idx, gridCal);
+        const pos = gridCalRef.current.partySpawn
+          ? findSpawnCellNear(nextCombatants, gridCalRef.current.partySpawn, gridCalRef.current)
+          : getFreeCellPos(nextCombatants, 1, 1 + idx, gridCalRef.current);
         nextCombatants.push({
           id: `pc_${peerId}`,
           peerId,
@@ -1934,6 +2922,7 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
           selectedAttackIdx: 0,
           spells: ch.spells.map((s) => s.displayName),
           speedFeet: speed,
+          explorationSpeedFeet: enc.explorationFt || speed * 3,
           movementTotal: speed,
           movementRemaining: speed,
           movementSpentThisRound: 0,
@@ -1987,6 +2976,7 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
         ba: d.ba,
         saves: d.saves,
         speedFeet: d.speedFeet,
+        explorationSpeedFeet: d.speedFeet * 3,
         shieldBonus: d.shieldBonus,
         fatigue: 0,
         weightMo: d.inventory.reduce((sum, it) => sum + it.w, 0),
@@ -1994,7 +2984,9 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
         inventory: d.inventory,
         spells: d.spells,
       };
-      const pos = getFreeCellPos(nextCombatants, 1, 1 + idx, gridCal);
+      const pos = gridCalRef.current.partySpawn
+        ? findSpawnCellNear(nextCombatants, gridCalRef.current.partySpawn, gridCalRef.current)
+        : getFreeCellPos(nextCombatants, 1, 1 + idx, gridCalRef.current);
       nextCombatants.push({
         id: `pc_${d.peerId}`,
         peerId: d.peerId,
@@ -2010,6 +3002,7 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
         selectedAttackIdx: 0,
         spells: (d.spells || []).map((s) => s.displayName),
         speedFeet: d.speedFeet,
+        explorationSpeedFeet: d.speedFeet * 3,
         movementTotal: d.speedFeet,
         movementRemaining: d.speedFeet,
         movementSpentThisRound: 0,
@@ -2072,6 +3065,151 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
     });
   };
 
+  const applyDmSheetEdit = (peerId: string, nextChar: CharacterState, logMsg?: string) => {
+    const ed: RuleEdition = nextChar.edition || edition;
+    const combatStats = OSE.gCombat(nextChar.charClass, nextChar.level, ed);
+    const savesArr = OSE.gSave(nextChar.charClass, nextChar.level, ed, nextChar.race || 'humano', nextChar.abilities.con);
+    const acInfo = calculateCharacterAC(nextChar);
+    const encInfo = calculateCharacterEncumbrance(
+      nextChar.coins,
+      nextChar.equipment,
+      nextChar.encumbranceMode,
+      nextChar.selectedArmorName
+    );
+    const nextHp = Math.max(-10, nextChar.hp);
+    const nextMaxHp = Math.max(1, nextChar.maxHp);
+    const nowDead = nextHp <= 0;
+    const nextSpeed = encInfo.encounterFt;
+
+    const normalizedChar: CharacterState = {
+      ...nextChar,
+      hp: nextHp,
+      maxHp: nextMaxHp,
+      title: nextChar.title || getClassTitle(nextChar.charClass, nextChar.level, ed),
+    };
+
+    setPlayers((prev) => {
+      const existing = prev[peerId];
+      if (!existing) return prev;
+      return {
+        ...prev,
+        [peerId]: {
+          ...existing,
+          name: normalizedChar.name,
+          charClass: normalizedChar.charClass,
+          race: normalizedChar.race,
+          edition: ed,
+          level: normalizedChar.level,
+          hp: nextHp,
+          maxHp: nextMaxHp,
+          acAsc: acInfo.acAsc,
+          acDesc: acInfo.acDesc,
+          acDisplay: existing.acSystem === 'asc' ? acInfo.acAsc : acInfo.acDesc,
+          ba: combatStats.b,
+          saves: savesArr.join('/'),
+          speedFeet: nextSpeed,
+          explorationSpeedFeet: encInfo.explorationFt,
+          weightMo: encInfo.totalWeightMo,
+          inventory: normalizedChar.equipment.map((it) => ({
+            n: it.name,
+            w: it.weight,
+            equipped: it.equipped,
+          })),
+          spells: normalizedChar.spells,
+          savedSnapshot: normalizedChar,
+        },
+      };
+    });
+
+    setCombatants((prev) =>
+      prev.map((c) => {
+        if (c.peerId !== peerId) return c;
+        const cap =
+          c.plannedAction?.type === 'spell' || c.plannedAction?.type === 'turn_undead'
+            ? 0
+            : c.plannedAction?.type === 'flee' || c.isFleeing
+              ? encInfo.explorationFt
+              : c.plannedAction?.type === 'retreat'
+                ? Math.floor(nextSpeed / 2)
+                : nextSpeed;
+        return {
+          ...c,
+          name: normalizedChar.name,
+          hp: nextHp,
+          maxHp: nextMaxHp,
+          ac: acInfo.acAsc,
+          thac0Bonus: combatStats.b,
+          isDead: nowDead,
+          isAtDeathsDoor: nextHp <= 0 && nextHp > -10,
+          speedFeet: nextSpeed,
+          explorationSpeedFeet: encInfo.explorationFt,
+          movementTotal: nextSpeed,
+          movementRemaining: Math.max(0, cap - c.movementSpentThisRound),
+        };
+      })
+    );
+
+    if (!peerId.startsWith('bot_')) {
+      hostRef.current?.sendTo(peerId, {
+        type: 'DM_APPLY_SHEET_EDIT',
+        payload: {
+          patch: normalizedChar,
+          message: `Nivel ${normalizedChar.level} · ${nextHp}/${nextMaxHp} PG · ${normalizedChar.spells.length} conjuro(s).`,
+        },
+      });
+    }
+
+    if (logMsg) {
+      addLog(logMsg, 'sys-msg');
+    }
+  };
+
+  const quickLevelUpPlayer = (pl: ConnectedPlayer) => {
+    const ed: RuleEdition = pl.edition || edition;
+    const baseChar: CharacterState | null = pl.savedSnapshot
+      ? {
+          ...pl.savedSnapshot,
+          abilities: { ...pl.savedSnapshot.abilities },
+          coins: { ...pl.savedSnapshot.coins },
+          equipment: (pl.savedSnapshot.equipment || []).map((e) => ({ ...e })),
+          spells: (pl.savedSnapshot.spells || []).map((s) => ({ ...s })),
+          activeEffects: (pl.savedSnapshot.activeEffects || []).map((a) => ({ ...a })),
+          hpHistory: { ...(pl.savedSnapshot.hpHistory || {}) },
+        }
+      : null;
+
+    if (!baseChar) {
+      setEditingSheetPeerId(pl.peerId);
+      setSelectedPlayerPeerId(null);
+      return;
+    }
+
+    const nextLevel = Math.min(14, (baseChar.level || 1) + 1);
+    const hd = OSE.gHD(baseChar.charClass, ed);
+    const conMod = OSE.gM(baseChar.abilities.con);
+    const gained =
+      nextLevel <= 9
+        ? Math.max(1, rollDiceFormula(`1d${hd}`).total + conMod)
+        : baseChar.charClass === 'mago' || baseChar.charClass === 'ladron'
+          ? 1
+          : 2;
+    const nextMaxHp = Math.max(1, baseChar.maxHp + gained);
+    const nextHp = Math.min(nextMaxHp, Math.max(0, baseChar.hp) + gained);
+
+    applyDmSheetEdit(
+      pl.peerId,
+      {
+        ...baseChar,
+        level: nextLevel,
+        title: getClassTitle(baseChar.charClass, nextLevel, ed),
+        maxHp: nextMaxHp,
+        hp: nextHp,
+        hpHistory: { ...(baseChar.hpHistory || {}), [nextLevel]: gained },
+      },
+      `[SUBIDA DE NIVEL] ${pl.name} sube a Nv ${nextLevel} (+${gained} PG → ${nextHp}/${nextMaxHp} PG).`
+    );
+  };
+
   const markBotSpellSpent = (peerId: string | null | undefined, spellName: string) => {
     if (!peerId || !peerId.startsWith('bot_')) return;
     const spKey = stripAccents(spellName);
@@ -2105,7 +3243,7 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
     respectDecl?: CombatDeclaration | null
   ): { decl: CombatDeclaration; action: PlannedAction | null; label: string; moveGoal: 'melee' | 'missile' | 'stay' | 'retreat' } => {
     const pid = bot.peerId || '';
-    const livingEnemies = allList.filter((c) => !c.isPc && !c.isNpcAlly && !c.isDead && c.hp > 0);
+    const livingEnemies = allList.filter((c) => !c.isPc && !c.isNpcAlly && Boolean(c.isRevealed) && !c.isDead && c.hp > 0);
     const livingAllies = allList.filter((c) => c.isPc && !c.isDead && c.hp > 0);
     const sortedEnemies = [...livingEnemies].sort(
       (a, b) => getChebyshevFeet(bot, a, gridCal) - getChebyshevFeet(bot, b, gridCal)
@@ -2325,7 +3463,7 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
   const declareDevBotActions = (withLog = true) => {
     const list = combatantsRef.current;
     const livingBots = list.filter(
-      (c) => c.peerId?.startsWith('bot_') && !c.isDead && c.hp > 0 && !c.isAsleep && !c.isParalyzed && !c.isPetrified
+      (c) => c.peerId?.startsWith('bot_') && !c.isDead && !c.hasFled && c.hp > 0 && !c.isAsleep && !c.isParalyzed && !c.isPetrified
     );
     if (livingBots.length === 0) return;
 
@@ -2347,8 +3485,18 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
         if (!(c.id in plannedById) || !c.peerId) return c;
         const d = newDecls[c.peerId];
         const movLimit =
-          d?.type === 'spell' ? 0 : d?.type === 'retreat' ? Math.floor(c.movementTotal / 2) : c.movementTotal;
-        return { ...c, plannedAction: plannedById[c.id], movementRemaining: Math.min(c.movementRemaining, movLimit) };
+          d?.type === 'spell'
+            ? 0
+            : d?.type === 'retreat'
+              ? Math.floor(c.movementTotal / 2)
+              : d?.type === 'flee'
+                ? getCombatantExplorationSpeed(c)
+                : c.movementTotal;
+        return {
+          ...c,
+          plannedAction: plannedById[c.id],
+          movementRemaining: d?.type === 'flee' ? movLimit : Math.min(c.movementRemaining, movLimit),
+        };
       })
     );
     if (withLog && notes.length > 0) {
@@ -2357,22 +3505,64 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
   };
 
   const executeDevBotTurns = (withLog = true, overrideList?: Combatant[]): Combatant[] => {
-    const cw = Math.max(12, gridCal.cellWidthPx || 40);
-    const ch = Math.max(12, gridCal.lockAspect ? cw : gridCal.cellHeightPx || cw);
-    const ox = gridCal.originOffsetX || 0;
-    const oy = gridCal.originOffsetY || 0;
-    const scaleFt = gridCal.scaleFeet || 10;
+    const activeCal = gridCalRef.current;
+    const cw = Math.max(12, activeCal.cellWidthPx || 40);
+    const ch = Math.max(12, activeCal.lockAspect ? cw : activeCal.cellHeightPx || cw);
+    const ox = activeCal.originOffsetX || 0;
+    const oy = activeCal.originOffsetY || 0;
+    const scaleFt = activeCal.scaleFeet || 10;
+    const maxCols = Math.max(2, activeCal.gridColumns || 40);
+    const maxRows = Math.max(2, activeCal.gridRows || 40);
+
+    const canBotStep = (fromCol: number, fromRow: number, toCol: number, toRow: number, gridSize?: number): boolean => {
+      if (toCol < 0 || toRow < 0 || toCol >= maxCols || toRow >= maxRows) return false;
+      const fx = ox + (fromCol + 0.5) * cw;
+      const fy = oy + (fromRow + 0.5) * ch;
+      const tx = ox + (toCol + 0.5) * cw;
+      const ty = oy + (toRow + 0.5) * ch;
+      if (isFootprintMoveBlockedByMap(fx, fy, tx, ty, gridSize, activeCal)) return false;
+      const dc = toCol - fromCol;
+      const dr = toRow - fromRow;
+      if (dc !== 0 && dr !== 0) {
+        const b1 = isFootprintMoveBlockedByMap(
+          fx,
+          fy,
+          ox + (fromCol + dc + 0.5) * cw,
+          oy + (fromRow + 0.5) * ch,
+          gridSize,
+          activeCal
+        );
+        const b2 = isFootprintMoveBlockedByMap(
+          fx,
+          fy,
+          ox + (fromCol + 0.5) * cw,
+          oy + (fromRow + dr + 0.5) * ch,
+          gridSize,
+          activeCal
+        );
+        if (b1 && b2) return false;
+      }
+      return true;
+    };
 
     const currentList = overrideList ?? combatantsRef.current;
     const livingBots = currentList.filter(
-      (c) => c.peerId?.startsWith('bot_') && !c.isDead && c.hp > 0 && !c.isAsleep && !c.isParalyzed && !c.isPetrified
+      (c) => c.peerId?.startsWith('bot_') && !c.isDead && !c.hasFled && c.hp > 0 && !c.isAsleep && !c.isParalyzed && !c.isPetrified
     );
     if (livingBots.length === 0) return currentList;
 
     const next = currentList.map((c) => ({ ...c }));
-    const occupied = new Set(
-      next.filter((o) => !o.isDead && o.hp > 0).map((o) => getCellCoords(o.x, o.y, gridCal).key)
-    );
+    const occupied = new Set<string>();
+    next
+      .filter((o) => (o.isPc || Boolean(o.isRevealed)) && !o.isDead && o.hp > 0)
+      .forEach((o) => {
+        const fp = getTokenFootprint(o.x, o.y, o.gridSize, activeCal);
+        for (let r = fp.startRow; r <= fp.endRow; r++) {
+          for (let col = fp.startCol; col <= fp.endCol; col++) {
+            occupied.add(`${col},${r}`);
+          }
+        }
+      });
     const newDecls: Record<string, CombatDeclaration> = {};
     const notes: string[] = [];
 
@@ -2382,11 +3572,18 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
       startRow: number,
       maxCells: number,
       enemies: Combatant[],
-      occ: Set<string>
+      occ: Set<string>,
+      gridSize?: number
     ): { col: number; row: number; dist: number; reachedAdj: boolean } => {
-      const enemyCells = enemies.map((e) => getCellCoords(e.x, e.y, gridCal));
+      const enemyFootprints = enemies.map((e) => getTokenFootprint(e.x, e.y, e.gridSize, activeCal));
       const minDistToEnemies = (c: number, r: number) =>
-        Math.min(...enemyCells.map((ec) => Math.max(Math.abs(ec.col - c), Math.abs(ec.row - r))));
+        Math.min(
+          ...enemyFootprints.map((ef) => {
+            const gc = Math.max(0, ef.startCol - c, c - ef.endCol);
+            const gr = Math.max(0, ef.startRow - r, r - ef.endRow);
+            return Math.max(gc, gr);
+          })
+        );
 
       let best = { col: startCol, row: startRow, dist: 0, enemyDist: minDistToEnemies(startCol, startRow) };
       if (best.enemyDist <= 1) return { col: startCol, row: startRow, dist: 0, reachedAdj: true };
@@ -2412,9 +3609,10 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
         for (const [dc, dr] of dirs) {
           const nc = cur.col + dc;
           const nr = cur.row + dr;
-          if (nc < 0 || nr < 0) continue;
+          if (nc < 0 || nr < 0 || nc >= maxCols || nr >= maxRows) continue;
           const key = `${nc},${nr}`;
           if (visited.has(key) || occ.has(key)) continue;
+          if (!canBotStep(cur.col, cur.row, nc, nr, gridSize)) continue;
           visited.add(key);
           queue.push({ col: nc, row: nr, dist: cur.dist + 1 });
         }
@@ -2424,7 +3622,7 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
 
     for (let i = 0; i < next.length; i++) {
       const bot = next[i];
-      if (!bot.peerId?.startsWith('bot_') || bot.isDead || bot.hp <= 0 || bot.isAsleep || bot.isParalyzed || bot.isPetrified) {
+      if (!bot.peerId?.startsWith('bot_') || bot.isDead || bot.hasFled || bot.hp <= 0 || bot.isAsleep || bot.isParalyzed || bot.isPetrified) {
         continue;
       }
       if (bot.hasActed) continue;
@@ -2441,14 +3639,16 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
           ? 0
           : initialDecision.decl.type === 'retreat'
             ? Math.min(fullAllowedMov, Math.floor(bot.movementTotal / 2))
-            : fullAllowedMov;
+            : initialDecision.decl.type === 'flee'
+              ? getCombatantExplorationSpeed(bot)
+              : fullAllowedMov;
 
       const maxCells = Math.floor(maxAllowedMov / scaleFt);
-      const livingEnemies = next.filter((c) => !c.isPc && !c.isNpcAlly && !c.isDead && c.hp > 0);
+      const livingEnemies = next.filter((c) => !c.isPc && !c.isNpcAlly && Boolean(c.isRevealed) && !c.isDead && !c.hasFled && c.hp > 0);
       const anchorX = typeof bot.roundStartX === 'number' ? bot.roundStartX : bot.x;
       const anchorY = typeof bot.roundStartY === 'number' ? bot.roundStartY : bot.y;
-      const curCell = getCellCoords(bot.x, bot.y, gridCal);
-      const startCell = getCellCoords(anchorX, anchorY, gridCal);
+      const curCell = getCellCoords(bot.x, bot.y, activeCal);
+      const startCell = getCellCoords(anchorX, anchorY, activeCal);
       let col = curCell.col;
       let row = curCell.row;
 
@@ -2457,11 +3657,11 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
         const targetId = initialDecision.action?.targetId;
         const targetObj =
           (targetId ? livingEnemies.find((e) => e.id === targetId) : null) ||
-          [...livingEnemies].sort((a, b) => getChebyshevFeet(bot, a, gridCal) - getChebyshevFeet(bot, b, gridCal))[0];
-        const enemyCell = targetObj ? getCellCoords(targetObj.x, targetObj.y, gridCal) : startCell;
+          [...livingEnemies].sort((a, b) => getChebyshevFeet(bot, a, activeCal) - getChebyshevFeet(bot, b, activeCal))[0];
+        const enemyCell = targetObj ? getCellCoords(targetObj.x, targetObj.y, activeCal) : startCell;
 
         if (initialDecision.moveGoal === 'melee') {
-          const dest = findMeleeDestination(startCell.col, startCell.row, maxCells, livingEnemies, occupied);
+          const dest = findMeleeDestination(startCell.col, startCell.row, maxCells, livingEnemies, occupied, bot.gridSize);
           col = dest.col;
           row = dest.row;
         } else if (initialDecision.moveGoal === 'retreat') {
@@ -2479,7 +3679,9 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
               { nc: col - (dr || 1), nr: row + (dc || 0) },
               { nc: col + (dr || 1), nr: row - (dc || 0) },
             ].filter((cand) => {
-              if (cand.nc < 0 || cand.nr < 0 || occupied.has(`${cand.nc},${cand.nr}`)) return false;
+              if (cand.nc < 0 || cand.nr < 0 || cand.nc >= maxCols || cand.nr >= maxRows) return false;
+              if (occupied.has(`${cand.nc},${cand.nr}`)) return false;
+              if (!canBotStep(col, row, cand.nc, cand.nr, bot.gridSize)) return false;
               const nd = Math.max(Math.abs(enemyCell.col - cand.nc), Math.abs(enemyCell.row - cand.nr));
               return nd > curDist;
             });
@@ -2507,7 +3709,10 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
                 (cand) =>
                   cand.nc >= 0 &&
                   cand.nr >= 0 &&
+                  cand.nc < maxCols &&
+                  cand.nr < maxRows &&
                   !occupied.has(`${cand.nc},${cand.nr}`) &&
+                  canBotStep(col, row, cand.nc, cand.nr, bot.gridSize) &&
                   Math.max(Math.abs(enemyCell.col - cand.nc), Math.abs(enemyCell.row - cand.nr)) > curD
               );
               if (!chosen) break;
@@ -2525,7 +3730,15 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
                 { nc: col + dc, nr: row + dr },
                 { nc: col + dc, nr: row },
                 { nc: col, nr: row + dr },
-              ].find((cand) => cand.nc >= 0 && cand.nr >= 0 && !occupied.has(`${cand.nc},${cand.nr}`));
+              ].find(
+                (cand) =>
+                  cand.nc >= 0 &&
+                  cand.nr >= 0 &&
+                  cand.nc < maxCols &&
+                  cand.nr < maxRows &&
+                  !occupied.has(`${cand.nc},${cand.nr}`) &&
+                  canBotStep(col, row, cand.nc, cand.nr, bot.gridSize)
+              );
               if (!chosen) break;
               col = chosen.nc;
               row = chosen.nr;
@@ -2576,12 +3789,12 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
     // Sync each living monster's declaration to its movement limit and planned action
     setCombatants((prev) =>
       prev.map((c) => {
-        if (c.isPc || c.isDead || c.hp <= 0) return c;
+        if (c.isPc || !c.isRevealed || c.isDead || c.hp <= 0) return c;
         const d = decls[c.id];
         if (!d) {
           return {
             ...c,
-            movementRemaining: c.isFleeing ? c.movementTotal : c.movementTotal,
+            movementRemaining: c.isFleeing ? getCombatantExplorationSpeed(c) : c.movementTotal,
             plannedAction: c.isFleeing ? { type: 'flee' } : null,
           };
         }
@@ -2604,7 +3817,7 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
         if (d.type === 'flee') {
           return {
             ...c,
-            movementRemaining: c.movementTotal,
+            movementRemaining: getCombatantExplorationSpeed(c),
             isFleeing: true,
             plannedAction: { type: 'flee' },
           };
@@ -2775,7 +3988,7 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
     let killedWasLeader = false;
     let xpGained = 0;
     const sideEffects: (() => void)[] = [];
-    const useDeathsDoor = editionRef.current === '2026' && houseRules2026Ref.current.deathsDoor;
+    const useDeathsDoor = Boolean(houseRules2026Ref.current.deathsDoor);
 
     const nextList = list.map((c) => {
       if (c.id !== targetId) return c;
@@ -2792,7 +4005,14 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
         killedWasLeader = c.isLeader;
         const xpVal = c.fullStats && 'px' in c.fullStats ? parseBestiaryXp(c.fullStats.px) : 15;
         xpGained += xpVal;
+        const deadEnemyName = c.name;
         sideEffects.push(() => {
+          enqueueDramaticBanner({
+            kind: 'death_enemy',
+            title: `¡${deadEnemyName.toUpperCase()} ABATIDO!`,
+            subtitle: pickEnemyDeathLine(deadEnemyName),
+            durationMs: 2500,
+          }, true);
           setDefeatedXpPool((p) => p + xpVal);
           const livingConnected = Object.values(playersRef.current).filter((p) => {
             if (!p.isConnected) return false;
@@ -2838,12 +4058,26 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
       if (c.isPc && c.peerId) {
         const pid = c.peerId;
         if (!c.isDead && nowDead) {
+          const deadPcName = c.name;
           sideEffects.push(() => {
             hostRef.current?.sendTo(pid, { type: 'PC_DEATH', payload: {} });
+            enqueueDramaticBanner({
+              kind: 'death_pc',
+              title: `¡${deadPcName.toUpperCase()} HA CAÍDO!`,
+              subtitle: pickPcDeathLine(deadPcName),
+              durationMs: 2800,
+            }, true);
           });
         } else if (wasAlive && nowAtDeathsDoor) {
+          const dyingPcName = c.name;
           sideEffects.push(() => {
-            addLog(`[AL BORDE DE LA MUERTE] ${c.name} cae inconsciente (${cappedHp} PG, -1 PG/asalto hasta -10).`, 'alert-msg');
+            enqueueDramaticBanner({
+              kind: 'death_pc',
+              title: `¡${dyingPcName.toUpperCase()} HA CAÍDO!`,
+              subtitle: 'Inconsciente y al borde de la muerte (-1 PG/asalto hasta -10).',
+              durationMs: 2800,
+            }, true);
+            addLog(`[AL BORDE DE LA MUERTE] ${dyingPcName} cae inconsciente (${cappedHp} PG, -1 PG/asalto hasta -10).`, 'alert-msg');
           });
         }
         if (options?.isPetrify) {
@@ -2861,7 +4095,9 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
         ...c,
         hp: cappedHp,
         isDead: nowDead,
+        isFleeing: nowDead && !c.isPc ? false : c.isFleeing,
         isAtDeathsDoor: nowAtDeathsDoor,
+        isStabilized: cappedHp > 0 || nowDead ? false : nowAtDeathsDoor && dmgAmount > 0 ? false : c.isStabilized,
         isAsleep: dmgAmount > 0 ? false : Boolean(options?.isSleep || c.isAsleep),
         isParalyzed: Boolean(options?.isParalyze || c.isParalyzed),
         isPetrified: Boolean(options?.isPetrify || c.isPetrified),
@@ -2901,7 +4137,7 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
     for (const trig of triggers) {
       const { baseType, wasLeader } = trig;
       const aliveInGroup = currentList.filter(
-        (c) => !c.isPc && !c.isDead && c.hp > 0 && c.name.replace(/\s*\d+$/, '').trim() === baseType
+        (c) => !c.isPc && Boolean(c.isRevealed) && !c.isDead && c.hp > 0 && c.name.replace(/\s*\d+$/, '').trim() === baseType
       ).length;
       const entry = nextTracker[baseType] || {
         total: Math.max(1, aliveInGroup + 1),
@@ -2956,20 +4192,304 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
     }
   };
 
+  const buildSaveOutcomeStep = (opts: {
+    actorName: string;
+    title: string;
+    sourceName: string;
+    spec: SaveSpec;
+    isSpell: boolean;
+    spellName?: string;
+    casterPeer?: string | null;
+    baseDamageRolled: number;
+    damageRolls: number[];
+    damageFaces: number;
+    targets: SavePromptTargetEntry[];
+    workingList: Combatant[];
+    deferredMoraleTriggers: { baseType: string; wasLeader: boolean }[];
+    isSimultaneousRound: boolean;
+    currentPhaseSnapshot: CombatPhase;
+  }): {
+    nextList: Combatant[];
+    step: {
+      narration: Omit<DiceNarrative, 'id'>;
+      logText: string;
+      logCls: LogEntry['cls'];
+      nextList?: Combatant[];
+      onPlay?: () => void;
+    };
+  } => {
+    let list = opts.workingList.map((c) => ({ ...c }));
+    const allSideEffects: (() => void)[] = [];
+    const targetLines: string[] = [];
+    let anyFailed = false;
+
+    for (const entry of opts.targets) {
+      const targetObj = list.find((c) => c.id === entry.combatantId);
+      if (!targetObj || targetObj.isDead) continue;
+
+      const passed = entry.status === 'passed';
+      if (!passed) anyFailed = true;
+      const rollSummary =
+        typeof entry.roll === 'number'
+          ? `${entry.roll}${entry.saveMod ? ` ${OSE.fS(entry.saveMod)}` : ''} = ${entry.total ?? entry.roll} vs ${entry.saveTarget}+`
+          : `${passed ? 'Superada' : 'Fallida'}`;
+
+      let dmgToDeal = 0;
+      let isParalyze = false;
+      let isPetrify = false;
+      let isSleep = false;
+      let effectDesc = '';
+
+      if (opts.spec.effectOnFail === 'half_damage') {
+        dmgToDeal = passed ? Math.floor(opts.baseDamageRolled / 2) : opts.baseDamageRolled;
+        effectDesc = `${passed ? 'SALVA (½ daño)' : 'FALLA'} → ${dmgToDeal} PG`;
+      } else if (opts.spec.effectOnFail === 'negate_damage') {
+        dmgToDeal = passed ? 0 : opts.baseDamageRolled;
+        effectDesc = passed ? 'SALVA (sin daño)' : `FALLA → ${dmgToDeal} PG`;
+      } else if (opts.spec.effectOnFail === 'death') {
+        if (!passed) {
+          const useDd = Boolean(houseRules2026Ref.current.deathsDoor) && targetObj.isPc;
+          dmgToDeal = Math.max(1, targetObj.hp + (useDd ? 10 : 0) + 10);
+          effectDesc = 'FALLA → ¡MUERTE INSTANTÁNEA!';
+        } else if (opts.spec.damageFormula && opts.baseDamageRolled > 0) {
+          dmgToDeal = opts.baseDamageRolled;
+          effectDesc = `SALVA → ${dmgToDeal} PG de daño`;
+        } else {
+          effectDesc = 'SALVA (evita la muerte)';
+        }
+      } else if (opts.spec.effectOnFail === 'paralyze') {
+        isParalyze = !passed;
+        effectDesc = passed ? 'SALVA (sin parálisis)' : 'FALLA → ¡PARALIZADO!';
+      } else if (opts.spec.effectOnFail === 'petrify') {
+        isPetrify = !passed;
+        effectDesc = passed ? 'SALVA (evita petrificación)' : 'FALLA → ¡PETRIFICADO!';
+      } else if (opts.spec.effectOnFail === 'sleep') {
+        isSleep = !passed;
+        effectDesc = passed ? 'SALVA (despierto)' : 'FALLA → ¡DORMIDO!';
+      } else if (opts.spec.effectOnFail === 'fright') {
+        if (!passed) {
+          list = list.map((c) => (c.id === targetObj.id ? { ...c, isFleeing: true } : c));
+        }
+        effectDesc = passed ? 'SALVA (mantiene la calma)' : 'FALLA → ¡HUYE PRESA DEL PÁNICO!';
+      } else {
+        effectDesc = passed ? 'SALVA (resiste el efecto)' : `FALLA → ${opts.spec.debuffEffect?.name || 'Afectado'}`;
+      }
+
+      if (dmgToDeal > 0 || isParalyze || isPetrify || isSleep || !passed) {
+        const wasAliveBefore = !targetObj.isDead && targetObj.hp > 0;
+        const res = applyDamageAndMorale(list, targetObj.id, dmgToDeal, {
+          isParalyze,
+          isPetrify,
+          isSleep,
+          isSaveFail: !passed,
+        });
+        list = res.nextList;
+        allSideEffects.push(...res.sideEffects);
+        if (res.diedName && wasAliveBefore && opts.isSimultaneousRound && opts.currentPhaseSnapshot === 'side1_input') {
+          felledInSide1Ref.current.add(targetObj.id);
+        }
+        if (res.killedBaseType) {
+          opts.deferredMoraleTriggers.push({ baseType: res.killedBaseType, wasLeader: res.killedWasLeader });
+        }
+        if (isSleep && targetObj.isPc && targetObj.peerId) {
+          const pid = targetObj.peerId;
+          allSideEffects.push(() => {
+            hostRef.current?.sendTo(pid, { type: 'FORCE_SLEEP', payload: { turns: 16 } });
+          });
+        }
+        if (res.diedName) {
+          effectDesc += ` (☠︎ ${res.diedName} cae)`;
+        }
+      }
+
+      if (!passed && opts.spec.debuffEffect) {
+        const deb = opts.spec.debuffEffect;
+        const newEff: ActiveEffect = {
+          id: `eff_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          name: deb.name,
+          ac: deb.ac || 0,
+          atk: deb.atk || 0,
+          dmg: deb.dmg || 0,
+          save: deb.save || 0,
+          type: 'debuff',
+          duration: deb.duration,
+          unit: deb.unit,
+        };
+        list = list.map((c) =>
+          c.id === targetObj.id
+            ? { ...c, effects: [...(c.effects || []).filter((e) => e.name !== newEff.name), newEff] }
+            : c
+        );
+        if (targetObj.isPc && targetObj.peerId) {
+          const pid = targetObj.peerId;
+          allSideEffects.push(() => {
+            hostRef.current?.sendTo(pid, { type: 'APPLY_EFFECT', payload: newEff });
+          });
+        }
+      }
+
+      targetLines.push(`• ${targetObj.name} [${rollSummary}]: ${effectDesc}`);
+    }
+
+    if (opts.isSpell && opts.casterPeer && opts.spellName) {
+      const cp = opts.casterPeer;
+      const sn = opts.spellName;
+      allSideEffects.push(() => {
+        hostRef.current?.sendTo(cp, { type: 'SPELL_CAST_CONFIRMED', payload: { spellName: sn } });
+        markBotSpellSpent(cp, sn);
+      });
+    }
+
+    const dmgBanner =
+      opts.baseDamageRolled > 0
+        ? `Daño base: ${opts.baseDamageRolled} PG${opts.spec.halfOnSave ? ' (mitad si salva)' : ''}`
+        : opts.spec.summary;
+
+    const breakdown = `${opts.actorName} desata «${opts.sourceName}».\n${dmgBanner}\n${targetLines.join('\n')}`;
+    const finalResult =
+      opts.targets.length === 0
+        ? 'Ningún objetivo dentro del área'
+        : anyFailed
+          ? `${opts.targets.filter((t) => t.status === 'failed').length}/${opts.targets.length} fallan salvación`
+          : 'Todos superan la salvación';
+
+    const sleepTargets =
+      opts.isSpell && opts.spec.effectOnFail === 'sleep'
+        ? opts.targets
+            .filter((t) => t.status === 'failed')
+            .map((t) => list.find((c) => c.id === t.combatantId))
+            .filter((c): c is Combatant => Boolean(c))
+        : [];
+    const casterObj = sleepTargets.length > 0 ? list.find((c) => c.name === opts.actorName) : undefined;
+    const sleepClash =
+      sleepTargets.length > 0 && casterObj
+        ? {
+            outcome: 'sleep' as const,
+            statusBadge: 'sleep' as const,
+            weaponKind: 'magic' as const,
+            attacker: {
+              id: casterObj.id,
+              name: casterObj.name,
+              isPc: casterObj.isPc,
+              isNpcAlly: casterObj.isNpcAlly,
+              dead: casterObj.isDead,
+            },
+            target: {
+              id: sleepTargets[0].id,
+              name: sleepTargets[0].name,
+              isPc: sleepTargets[0].isPc,
+              isNpcAlly: sleepTargets[0].isNpcAlly,
+              dead: sleepTargets[0].isDead,
+            },
+            extraTargets: sleepTargets.slice(1).map((st) => ({
+              id: st.id,
+              name: st.name,
+              isPc: st.isPc,
+              isNpcAlly: st.isNpcAlly,
+              dead: st.isDead,
+            })),
+            weaponLabel: opts.sourceName,
+          }
+        : undefined;
+
+    return {
+      nextList: list,
+      step: {
+        narration: {
+          title: `${opts.actorName} · ${opts.title}`,
+          breakdown,
+          finalResult,
+          statusType: anyFailed ? 'failure' : 'success',
+          dice: opts.damageRolls.map((r) => ({ faces: opts.damageFaces, result: r })),
+          ...(sleepClash ? { duelClash: sleepClash } : {}),
+        },
+        logText: `[SALVACIONES · ${opts.title}] ${opts.actorName}: ${targetLines.join(' | ')}`,
+        logCls: 'roll-msg',
+        nextList: list.map((c) => ({ ...c })),
+        onPlay: () => {
+          allSideEffects.forEach((fn) => fn());
+        },
+      },
+    };
+  };
+
+  const finalizePendingSavePrompt = (promptState?: PendingSavePromptState) => {
+    const cur = promptState || pendingSavePromptRef.current;
+    if (!cur) return;
+    // Resolve any remaining pending targets automatically if DM clicked force-resolve
+    const finalizedTargets: SavePromptTargetEntry[] = cur.targets.map((t) => {
+      if (t.status !== 'pending') return t;
+      const d20 = Math.floor(Math.random() * 20) + 1;
+      const total = d20 + t.saveMod;
+      const passed = total >= t.saveTarget;
+      return { ...t, status: passed ? 'passed' : 'failed', roll: d20, total };
+    });
+
+    for (const t of finalizedTargets) {
+      if (t.isHumanRemote && t.peerId) {
+        hostRef.current?.sendTo(t.peerId, { type: 'SAVE_PROMPT_CANCEL', payload: { promptId: cur.promptId } });
+      }
+    }
+
+    pendingSavePromptRef.current = null;
+    setPendingSavePrompt(null);
+
+    const cont = cur.continuation;
+    const outcome = buildSaveOutcomeStep({
+      actorName: cur.actorName,
+      title: cur.title,
+      sourceName: cur.sourceName,
+      spec: cur.spec,
+      isSpell: cur.isSpell,
+      spellName: cur.spellName,
+      casterPeer: cur.casterPeer,
+      baseDamageRolled: cur.baseDamageRolled,
+      damageRolls: cur.damageRolls,
+      damageFaces: cur.damageFaces,
+      targets: finalizedTargets,
+      workingList: cont.workingList,
+      deferredMoraleTriggers: cont.deferredMoraleTriggers,
+      isSimultaneousRound: cont.isSimultaneousRound,
+      currentPhaseSnapshot: cont.currentPhaseSnapshot,
+    });
+
+    const nextContinuation: SaveResolutionContinuation = {
+      ...cont,
+      workingList: outcome.nextList,
+    };
+
+    setIsResolvingSequence(true);
+    seqQueueRef.current = {
+      steps: [outcome.step],
+      index: 0,
+      onDone: () => {
+        resolveSideTurn(cont.sideToResolve, nextContinuation);
+      },
+    };
+    playNextSequenceStep();
+  };
+
   // Resolve all actions for one side (`'pcs'`, `'monsters'`, `'slow'`, or `'both'` for simultaneous) sequentially in official OSE order
-  const resolveSideTurn = (sideToResolve: 'pcs' | 'monsters' | 'slow' | 'both') => {
+  const resolveSideTurn = (
+    sideToResolve: 'pcs' | 'monsters' | 'slow' | 'both',
+    resumeState?: SaveResolutionContinuation
+  ) => {
     if (seqQueueRef.current) return;
 
-    const currentPhaseSnapshot = combatPhaseRef.current;
-    const currentRoundSnapshot = roundNumberRef.current;
-    const isSimultaneousRound = roundIsSimultaneousRef.current;
+    const currentPhaseSnapshot = resumeState ? resumeState.currentPhaseSnapshot : combatPhaseRef.current;
+    const currentRoundSnapshot = resumeState ? resumeState.currentRoundSnapshot : roundNumberRef.current;
+    const isSimultaneousRound = resumeState ? resumeState.isSimultaneousRound : roundIsSimultaneousRef.current;
     const isSimultaneousAll = sideToResolve === 'both';
     const isSimultaneousSide2 = isSimultaneousRound && currentPhaseSnapshot === 'side2_input';
-    const isSurpriseSingleTurn = isFreeSurpriseRoundRef.current;
+    const isSurpriseSingleTurn = resumeState ? resumeState.isSurpriseSingleTurn : isFreeSurpriseRoundRef.current;
 
-    let workingList = combatantsRef.current.map((c) => ({ ...c }));
+    let workingList = resumeState
+      ? resumeState.workingList.map((c) => ({ ...c }))
+      : combatantsRef.current.map((c) => ({ ...c }));
+
     // If Dev Mode auto bots haven't moved/decided yet (e.g. DM hit resolve quickly), run them synchronously right now!
     if (
+      !resumeState &&
       (sideToResolve === 'pcs' || sideToResolve === 'both') &&
       devModeRef.current &&
       devBotsAutoRef.current &&
@@ -2987,8 +4507,8 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
       workingList = executeDevBotTurns(true, workingList);
       setCombatants(workingList);
     }
-    const simultaneousStartAlive = new Set(workingList.filter((c) => !c.isDead && c.hp > 0).map((c) => c.id));
-    let anySlowDeferred = false;
+    const simultaneousStartAlive = new Set(workingList.filter((c) => (c.isPc || Boolean(c.isRevealed)) && !c.isDead && c.hp > 0).map((c) => c.id));
+    let anySlowDeferred = resumeState ? resumeState.anySlowDeferred : false;
     const steps: {
       narration: Omit<DiceNarrative, 'id'>;
       logText: string;
@@ -2996,27 +4516,15 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
       nextList?: Combatant[];
       onPlay?: () => void;
     }[] = [];
-    const deferredMoraleTriggers: { baseType: string; wasLeader: boolean }[] = [];
+    const deferredMoraleTriggers: { baseType: string; wasLeader: boolean }[] = resumeState
+      ? [...resumeState.deferredMoraleTriggers]
+      : [];
 
-    // Filter eligible actors (simultaneous round allows fighters struck down during the same pass to finish their concurrent strike!)
-    const rawActors = workingList.filter((c) => {
-      const aliveOrSimultaneous =
-        (!c.isDead && c.hp > 0) ||
-        (isSimultaneousAll && simultaneousStartAlive.has(c.id)) ||
-        (isSimultaneousSide2 && felledInSide1Ref.current.has(c.id));
-      if (!aliveOrSimultaneous) return false;
-      if (c.isAsleep || c.isParalyzed || c.isPetrified) return false;
-      if (sideToResolve === 'slow') return Boolean(c.plannedAction?.isSlowWeapon);
-      if (sideToResolve === 'both') return true;
-      if (sideToResolve === 'pcs') return c.isPc || Boolean(c.isNpcAlly);
-      return !c.isPc && !c.isNpcAlly;
-    });
-
-    // Official OSE intra-side sequence: movement (flee/retreat) -> missile -> spell/turn -> melee.
-    // During simultaneous resolution ('both'), resolve physical attacks before spells/turn_undead so anyone felled cannot cast or turn.
     const actionOrderRank = (c: Combatant): number => {
       const a = c.plannedAction;
       const d = c.isPc && c.peerId ? playerDeclsRef.current[c.peerId] : monsterDeclsRef.current[c.id];
+      const isSlow = Boolean(a?.isSlowWeapon || (d as any)?.isSlow || (d as any)?.isSlowWeapon);
+      if (isSlow) return 5;
       const t = a?.type || d?.type || 'attack';
       if (t === 'flee' || t === 'retreat') return 1;
       if (t === 'missile') return 2;
@@ -3027,7 +4535,32 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
       if (t === 'spell' || t === 'turn_undead') return 3;
       return 4;
     };
-    const actors = [...rawActors].sort((a, b) => actionOrderRank(a) - actionOrderRank(b));
+
+    let actors: Combatant[] = [];
+    if (resumeState) {
+      const resumeIds: string[] = [];
+      if (resumeState.partialActorNextStrike?.actorId) {
+        resumeIds.push(resumeState.partialActorNextStrike.actorId);
+      }
+      resumeIds.push(...resumeState.remainingActorIds);
+      actors = resumeIds
+        .map((id) => workingList.find((c) => c.id === id))
+        .filter((c): c is Combatant => Boolean(c));
+    } else {
+      const rawActors = workingList.filter((c) => {
+        const aliveOrSimultaneous =
+          (!c.isDead && c.hp > 0) ||
+          (isSimultaneousAll && simultaneousStartAlive.has(c.id)) ||
+          (isSimultaneousSide2 && felledInSide1Ref.current.has(c.id));
+        if (!aliveOrSimultaneous) return false;
+        if (!c.isPc && !c.isRevealed) return false;
+        if (c.isAsleep || c.isParalyzed || c.isPetrified || c.hasFled) return false;
+        if (sideToResolve === 'both') return true;
+        if (sideToResolve === 'pcs') return c.isPc || Boolean(c.isNpcAlly);
+        return !c.isPc && !c.isNpcAlly;
+      });
+      actors = [...rawActors].sort((a, b) => actionOrderRank(a) - actionOrderRank(b));
+    }
 
     const hitVerbs = [
       'atraviesa la guardia de',
@@ -3042,8 +4575,184 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
       'choca sin fuerza contra la guardia de',
     ];
 
-    for (const actorRef of actors) {
+    const pauseOrResolveSaveSpec = (params: {
+      actor: Combatant;
+      title: string;
+      sourceName: string;
+      spec: SaveSpec;
+      affected: Combatant[];
+      isSpell: boolean;
+      spellName?: string;
+      casterPeer?: string | null;
+      remainingActorIds: string[];
+      partialActorNextStrike?: { actorId: string; nextStrikeIdx: number } | null;
+    }): 'paused' | 'resolved' => {
+      const { actor, spec, affected } = params;
+      let baseDmg = 0;
+      let dmgRolls: number[] = [];
+      let dmgFaces = 6;
+
+      if (spec.damageFormula === 'CURRENT_HP') {
+        baseDmg = Math.max(1, actor.hp);
+      } else if (spec.damageFormula) {
+        const rolled = rollDiceFormula(spec.damageFormula);
+        baseDmg = Math.max(1, rolled.total);
+        dmgRolls = rolled.rolls;
+        dmgFaces = rolled.faces;
+      }
+
+      const targetEntries: SavePromptTargetEntry[] = [];
+      for (const tgt of affected) {
+        const pInfo = tgt.isPc && tgt.peerId ? playersRef.current[tgt.peerId] || null : null;
+        if (spec.elfImmune && isCombatantElf(tgt, pInfo)) {
+          continue;
+        }
+        if (typeof spec.maxTargetHd === 'number') {
+          const hdApprox = tgt.isPc ? pInfo?.level || 1 : parseFloat((tgt.fullStats as BestiaryMonster | undefined)?.dg || '1') || 1;
+          if (hdApprox > spec.maxTargetHd) continue;
+        }
+        const sv = getCombatantSaveTarget(tgt, spec.saveType, pInfo);
+        const totalMod = sv.mod + (spec.saveMod || 0);
+        const isHumanRemote = Boolean(
+          tgt.isPc &&
+            tgt.peerId &&
+            !tgt.peerId.startsWith('bot_') &&
+            playersRef.current[tgt.peerId]?.isConnected
+        );
+
+        if (isHumanRemote) {
+          targetEntries.push({
+            combatantId: tgt.id,
+            peerId: tgt.peerId,
+            name: tgt.name,
+            isPc: tgt.isPc,
+            isHumanRemote: true,
+            saveType: spec.saveType,
+            saveTarget: sv.target,
+            saveMod: totalMod,
+            status: 'pending',
+          });
+        } else {
+          const d20 = Math.floor(Math.random() * 20) + 1;
+          const total = d20 + totalMod;
+          const passed = total >= sv.target;
+          targetEntries.push({
+            combatantId: tgt.id,
+            peerId: tgt.peerId,
+            name: tgt.name,
+            isPc: tgt.isPc,
+            isHumanRemote: false,
+            saveType: spec.saveType,
+            saveTarget: sv.target,
+            saveMod: totalMod,
+            status: passed ? 'passed' : 'failed',
+            roll: d20,
+            total,
+          });
+        }
+      }
+
+      const hasPendingHuman = targetEntries.some((t) => t.status === 'pending');
+      if (hasPendingHuman) {
+        const promptId = `sprompt_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+        const nextCont: SaveResolutionContinuation = {
+          sideToResolve,
+          remainingActorIds: params.remainingActorIds,
+          partialActorNextStrike: params.partialActorNextStrike || null,
+          workingList: workingList.map((c) => ({ ...c })),
+          anySlowDeferred,
+          deferredMoraleTriggers: [...deferredMoraleTriggers],
+          isSimultaneousRound,
+          currentPhaseSnapshot,
+          currentRoundSnapshot,
+          isSurpriseSingleTurn,
+        };
+        const promptState: PendingSavePromptState = {
+          promptId,
+          actorId: actor.id,
+          actorName: actor.name,
+          title: params.title,
+          sourceName: params.sourceName,
+          spec,
+          isSpell: params.isSpell,
+          spellName: params.spellName,
+          casterPeer: params.casterPeer,
+          baseDamageRolled: baseDmg,
+          damageRolls: dmgRolls,
+          damageFaces: dmgFaces,
+          targets: targetEntries,
+          continuation: nextCont,
+        };
+
+        const openPromptNow = () => {
+          pendingSavePromptRef.current = promptState;
+          setPendingSavePrompt(promptState);
+          targetEntries
+            .filter((t) => t.status === 'pending' && t.peerId)
+            .forEach((t) => {
+              hostRef.current?.sendTo(t.peerId!, {
+                type: 'SAVE_PROMPT',
+                payload: {
+                  promptId,
+                  combatantId: t.combatantId,
+                  title: params.title,
+                  sourceName: `${actor.name} · ${params.sourceName}`,
+                  summary: spec.summary,
+                  saveType: spec.saveType,
+                  saveMod: spec.saveMod || 0,
+                },
+              });
+            });
+        };
+
+        if (steps.length > 0) {
+          setIsResolvingSequence(true);
+          seqQueueRef.current = {
+            steps: [...steps],
+            index: 0,
+            onDone: openPromptNow,
+          };
+          playNextSequenceStep();
+        } else {
+          openPromptNow();
+        }
+        return 'paused';
+      }
+
+      const outcome = buildSaveOutcomeStep({
+        actorName: actor.name,
+        title: params.title,
+        sourceName: params.sourceName,
+        spec,
+        isSpell: params.isSpell,
+        spellName: params.spellName,
+        casterPeer: params.casterPeer,
+        baseDamageRolled: baseDmg,
+        damageRolls: dmgRolls,
+        damageFaces: dmgFaces,
+        targets: targetEntries,
+        workingList,
+        deferredMoraleTriggers,
+        isSimultaneousRound,
+        currentPhaseSnapshot,
+      });
+      workingList = outcome.nextList;
+      steps.push(outcome.step);
+      return 'resolved';
+    };
+
+    for (let actorIdx = 0; actorIdx < actors.length; actorIdx++) {
+      const actorRef = actors[actorIdx];
       const actor = workingList.find((c) => c.id === actorRef.id) || actorRef;
+      const isPartialResume = Boolean(
+        actorIdx === 0 && resumeState?.partialActorNextStrike?.actorId === actor.id
+      );
+      const startStrikeIdx = isPartialResume ? resumeState!.partialActorNextStrike!.nextStrikeIdx : 0;
+      const remainingActorIds = actors
+        .slice(actorIdx + 1)
+        .filter((a) => !resumeState?.partialActorNextStrike || a.id !== actor.id)
+        .map((a) => a.id);
+
       const action = actor.plannedAction;
       const decl = actor.isPc && actor.peerId ? playerDeclsRef.current[actor.peerId] : monsterDeclsRef.current[actor.id];
       const simultaneouslyDying =
@@ -3075,24 +4784,6 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
         }
       }
 
-      // 1. Defer slow weapons during normal phase to `slow_resolution`
-      if (sideToResolve !== 'slow' && action?.isSlowWeapon) {
-        anySlowDeferred = true;
-        const msg = `${actor.name} prepara su ${action.weaponName || 'arma pesada'}, pero su peso la retrasa hasta el final del asalto.`;
-        steps.push({
-          narration: {
-            title: `${actor.name} · Arma lenta`,
-            breakdown: msg,
-            finalResult: 'Actuará al final del asalto',
-            statusType: 'neutral',
-            dice: [],
-          },
-          logText: `[ASALTO ${currentRoundSnapshot}] ${msg}`,
-          logCls: 'sys-msg',
-        });
-        continue;
-      }
-
       // 2. OSE Spell Interruption & Resolution (cannot cast if fallen or interrupted)
       if (action?.type === 'spell' || decl?.type === 'spell') {
         const spName = action?.spellName || decl?.spellName || 'Conjuro';
@@ -3121,9 +4812,143 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
         }
 
         const casterPeer = actor.isPc ? actor.peerId : null;
+        const casterLevel =
+          (actor.isPc && casterPeer ? playersRef.current[casterPeer]?.level : undefined) ||
+          Math.max(1, parseInt((actor.fullStats as BestiaryMonster | undefined)?.dg || '5', 10) || 5);
         const kind = action?.effectKind || inferSpellEffectKind(spName);
         const spDef = findSpellData(spName, editionRef.current);
         const target = action?.targetId ? workingList.find((t) => t.id === action.targetId) : null;
+        const spellSpec = classifySpellSaveAndAoe(spName, casterLevel, editionRef.current);
+
+        // Determine aim point for AoE spells
+        const fallbackEnemy = workingList.find(
+          (t) =>
+            !t.isDead &&
+            t.hp > 0 &&
+            (actor.isPc || actor.isNpcAlly ? !t.isPc && !t.isNpcAlly && Boolean(t.isRevealed) : t.isPc || Boolean(t.isNpcAlly))
+        );
+        const aimRef = target || fallbackEnemy || actor;
+        const aimPoint = { x: aimRef.x, y: aimRef.y };
+
+        // Sleep in OSE affects up to 2d8 HD without saving throw
+        if (kind === 'sleep' && spellSpec?.aoe) {
+          const sleepRoll = rollDiceFormula('2d8');
+          let budget = sleepRoll.total;
+          const inSphere = findCombatantsInAoe(actor, aimPoint, spellSpec.aoe, workingList.filter((c) => c.isPc || Boolean(c.isRevealed)), gridCal, {
+            includeAllies: false,
+            directTargetId: target?.id || null,
+          });
+          const getHdNum = (c: Combatant) => {
+            if (c.isPc && c.peerId) return playersRef.current[c.peerId]?.level || 1;
+            const raw = parseFloat((c.fullStats as BestiaryMonster | undefined)?.dg || '1');
+            return isNaN(raw) ? 1 : raw;
+          };
+          const eligible = inSphere
+            .filter((c) => getHdNum(c) <= 4.5)
+            .sort((a, b) => getHdNum(a) - getHdNum(b));
+          const sleptNames: string[] = [];
+          const sleptTargets: Combatant[] = [];
+          const sleepSideEffects: (() => void)[] = [];
+          for (const tgt of eligible) {
+            const cost = Math.max(1, Math.floor(getHdNum(tgt)));
+            if (cost <= budget) {
+              budget -= cost;
+              const res = applyDamageAndMorale(workingList, tgt.id, 0, { isSleep: true, isSaveFail: true });
+              workingList = res.nextList;
+              sleepSideEffects.push(...res.sideEffects);
+              if (tgt.isPc && tgt.peerId) {
+                const pid = tgt.peerId;
+                sleepSideEffects.push(() => {
+                  hostRef.current?.sendTo(pid, { type: 'FORCE_SLEEP', payload: { turns: 16 } });
+                });
+              }
+              sleptNames.push(tgt.name);
+              sleptTargets.push(tgt);
+            }
+          }
+          const snapshot = workingList.map((c) => ({ ...c }));
+          const msg =
+            sleptNames.length > 0
+              ? `${dyingPrefix}${actor.name} lanza «${spName}» (${sleepRoll.total} DG). Caen profundamente dormidos: ${sleptNames.join(', ')}.`
+              : `${dyingPrefix}${actor.name} lanza «${spName}» (${sleepRoll.total} DG), pero ninguna criatura elegible cae dormida en el área.`;
+          steps.push({
+            narration: {
+              title: `${actor.name} · ${spName}`,
+              breakdown: msg,
+              finalResult: sleptNames.length > 0 ? `${sleptNames.length} dormido(s)` : 'Sin objetivos afectados',
+              statusType: sleptNames.length > 0 ? 'success' : 'neutral',
+              dice: sleepRoll.rolls.map((r) => ({ faces: sleepRoll.faces, result: r })),
+              ...(sleptTargets.length > 0
+                ? {
+                    duelClash: {
+                      outcome: 'sleep' as const,
+                      statusBadge: 'sleep' as const,
+                      weaponKind: 'magic' as const,
+                      attacker: {
+                        id: actor.id,
+                        name: actor.name,
+                        isPc: actor.isPc,
+                        isNpcAlly: actor.isNpcAlly,
+                        dead: actor.isDead,
+                      },
+                      target: {
+                        id: sleptTargets[0].id,
+                        name: sleptTargets[0].name,
+                        isPc: sleptTargets[0].isPc,
+                        isNpcAlly: sleptTargets[0].isNpcAlly,
+                        dead: sleptTargets[0].isDead,
+                      },
+                      extraTargets: sleptTargets.slice(1).map((st) => ({
+                        id: st.id,
+                        name: st.name,
+                        isPc: st.isPc,
+                        isNpcAlly: st.isNpcAlly,
+                        dead: st.isDead,
+                      })),
+                      weaponLabel: spName,
+                    },
+                  }
+                : {}),
+            },
+            logText: `[CONJURO] ${msg}`,
+            logCls: 'roll-msg',
+            nextList: snapshot,
+            onPlay: () => {
+              sleepSideEffects.forEach((fn) => fn());
+              if (casterPeer) hostRef.current?.sendTo(casterPeer, { type: 'SPELL_CAST_CONFIRMED', payload: { spellName: spName } });
+              markBotSpellSpent(casterPeer, spName);
+            },
+          });
+          continue;
+        }
+
+        // AoE / Save Spell (Fireball, Lightning Bolt, Hold Person, Cloudkill, Fear, Confusion, etc.)
+        if (spellSpec && kind !== 'heal') {
+          const affected = spellSpec.aoe
+            ? findCombatantsInAoe(actor, aimPoint, spellSpec.aoe, workingList.filter((c) => c.isPc || Boolean(c.isRevealed)), gridCal, {
+                includeAllies: spellSpec.aoe.shape === 'sphere',
+                directTargetId: target?.id || null,
+              })
+            : target
+              ? [target]
+              : [];
+
+          if (affected.length > 0) {
+            const status = pauseOrResolveSaveSpec({
+              actor,
+              title: spName,
+              sourceName: spName,
+              spec: spellSpec,
+              affected,
+              isSpell: true,
+              spellName: spName,
+              casterPeer,
+              remainingActorIds,
+            });
+            if (status === 'paused') return;
+            continue;
+          }
+        }
 
         if (kind === 'heal' && target) {
           const hFormula = spDef?.f?.match(/\d+d\d+(?:[+-]\d+)?/i)?.[0] || '1d6+1';
@@ -3132,7 +4957,7 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
           workingList = workingList.map((c) => {
             if (c.id !== target.id) return c;
             healedTotal = Math.min(c.maxHp, c.hp + healRoll.total);
-            return { ...c, hp: healedTotal, isDead: false, isAtDeathsDoor: false };
+            return { ...c, hp: healedTotal, isDead: false, isAtDeathsDoor: false, isStabilized: false };
           });
           const snapshot = workingList.map((c) => ({ ...c }));
           const msg = `${dyingPrefix}${actor.name} alza la voz e invoca «${spName}» sobre ${target.name}. Una luz cálida cierra sus heridas y le devuelve +${healRoll.total} PG (${healedTotal}/${target.maxHp} PG).`;
@@ -3156,46 +4981,6 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
               }
             },
           });
-        } else if (kind === 'sleep' && target) {
-          const res = applyDamageAndMorale(workingList, target.id, 0, { isSleep: true, isSaveFail: true });
-          workingList = res.nextList;
-          const snapshot = workingList.map((c) => ({ ...c }));
-          const msg = `${dyingPrefix}${actor.name} teje las palabras de «${spName}». Un sopor sobrenatural envuelve a ${target.name}, que se desploma profundamente dormido.`;
-          steps.push({
-            narration: {
-              title: `${actor.name} · ${spName}`,
-              breakdown: msg,
-              finalResult: `${target.name} cae dormido`,
-              statusType: 'success',
-              dice: [],
-            },
-            logText: `[CONJURO] ${msg}`,
-            logCls: 'roll-msg',
-            nextList: snapshot,
-            onPlay: () => {
-              res.sideEffects.forEach((fn) => fn());
-              if (casterPeer) hostRef.current?.sendTo(casterPeer, { type: 'SPELL_CAST_CONFIRMED', payload: { spellName: spName } });
-              markBotSpellSpent(casterPeer, spName);
-            },
-          });
-        } else if (kind === 'sleep' && !target) {
-          const sleepRoll = rollDiceFormula('2d8');
-          const msg = `${dyingPrefix}${actor.name} libera «${spName}» sobre el campo de batalla. El sopor mágico afecta hasta ${sleepRoll.total} Dados de Golpe (2d8) de criaturas en el área.`;
-          steps.push({
-            narration: {
-              title: `${actor.name} · ${spName}`,
-              breakdown: `${msg}\nÁrea (OSE): 2d8 = ${sleepRoll.total} DG afectados (el Árbitro aplica estado).`,
-              finalResult: `${sleepRoll.total} DG dormidos`,
-              statusType: 'success',
-              dice: sleepRoll.rolls.map((r) => ({ faces: sleepRoll.faces, result: r })),
-            },
-            logText: `[CONJURO] ${msg}`,
-            logCls: 'roll-msg',
-            onPlay: () => {
-              if (casterPeer) hostRef.current?.sendTo(casterPeer, { type: 'SPELL_CAST_CONFIRMED', payload: { spellName: spName } });
-              markBotSpellSpent(casterPeer, spName);
-            },
-          });
         } else if (kind === 'damage' && target) {
           const dFormula = spDef?.f?.match(/\d+d\d+(?:[+-]\d+)?/i)?.[0] || '1d6+1';
           const dmgRoll = rollDiceFormula(dFormula);
@@ -3216,6 +5001,26 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
               finalResult: res.diedName ? `${dmgRoll.total} daño · ${res.diedName} cae` : `${dmgRoll.total} de daño`,
               statusType: 'success',
               dice: dmgRoll.rolls.map((r) => ({ faces: dmgRoll.faces, result: r })),
+              duelClash: {
+                outcome: 'hit',
+                weaponKind: /bendici|infortunio|disipar el mal|protecci[oó]n contra el mal|curar|causar heridas|alzar|miedo|maldici[oó]n|comulgar|misi[oó]n/i.test(spName) ? 'holy' : 'magic',
+                attacker: {
+                  id: actor.id,
+                  name: actor.name,
+                  isPc: actor.isPc,
+                  isNpcAlly: actor.isNpcAlly,
+                  dead: actor.isDead,
+                },
+                target: {
+                  id: target.id,
+                  name: target.name,
+                  isPc: target.isPc,
+                  isNpcAlly: target.isNpcAlly,
+                  dead: Boolean(res.diedName),
+                },
+                weaponLabel: spName,
+                damageAmount: dmgRoll.total,
+              },
             },
             logText: `[CONJURO] ${msg}`,
             logCls: 'roll-msg',
@@ -3268,26 +5073,169 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
         const d1 = Math.floor(Math.random() * 6) + 1;
         const d2 = Math.floor(Math.random() * 6) + 1;
         const total = d1 + d2;
-        const msg = `${actor.name} alza su símbolo sagrado e intenta expulsar a los muertos vivientes con firmeza.`;
+        const getUndeadTier = (name: string): number => {
+          const n = stripAccents(name);
+          if (/esqueleto|skeleton/.test(n)) return 0;
+          if (/zombi|zombie/.test(n)) return 1;
+          if (/necrofago|ghoul/.test(n)) return 2;
+          if (/espectro|tumulario|wight/.test(n)) return 3;
+          if (/aparicion|wraith|fantasma|sombra/.test(n)) return 4;
+          if (/momia|mummy/.test(n)) return 5;
+          if (/albedo|spectre/.test(n)) return 6;
+          if (/vampiro|vampire|lich/.test(n)) return 7;
+          if (/no[- ]?muerto|undead/.test(n)) return 0;
+          return -1;
+        };
+        const parseHdValue = (dgRaw?: string): number => {
+          if (!dgRaw) return 1;
+          const m = String(dgRaw).match(/(\d+(?:[.,]\d+)?)/);
+          return m ? Math.max(0.5, parseFloat(m[1].replace(',', '.'))) : 1;
+        };
+        const clericLv = Math.min(11, Math.max(1, action?.clericLevel || decl?.clericLevel || 1));
+        const turnTable = action?.turnTable || decl?.turnTable || OSE.tUndead[clericLv] || [];
+        const candidates = workingList
+          .filter((c) => !c.isPc && !c.isNpcAlly && Boolean(c.isRevealed) && !c.isDead && c.hp > 0)
+          .map((c) => ({ c, tier: getUndeadTier(c.name) }))
+          .filter((entry) => entry.tier >= 0)
+          .sort((a, b) => a.tier - b.tier);
+
+        const expelledIds = new Set<string>();
+        const affectedTargets: Combatant[] = [];
+        const destroyedNames: string[] = [];
+        const turnedNames: string[] = [];
+        let hdBudget = 0;
+
+        if (candidates.length > 0) {
+          const hd1 = Math.floor(Math.random() * 6) + 1;
+          const hd2 = Math.floor(Math.random() * 6) + 1;
+          hdBudget = hd1 + hd2;
+          let remainingHd = hdBudget;
+          for (const entry of candidates) {
+            const cell = turnTable[entry.tier] ?? '—';
+            const isDestroyed = cell === 'D';
+            const isAutoTurn = cell === 'E';
+            const needed = !isDestroyed && !isAutoTurn && cell !== '—' ? parseInt(cell, 10) : NaN;
+            const success = isDestroyed || isAutoTurn || (!isNaN(needed) && total >= needed);
+            if (!success) continue;
+            const hd = entry.c.fullStats && 'dg' in entry.c.fullStats ? parseHdValue(entry.c.fullStats.dg) : 1;
+            if (expelledIds.size > 0 && remainingHd < hd) continue;
+            expelledIds.add(entry.c.id);
+            affectedTargets.push(entry.c);
+            remainingHd -= hd;
+            if (isDestroyed) destroyedNames.push(entry.c.name);
+            else turnedNames.push(entry.c.name);
+            if (remainingHd <= 0) break;
+          }
+        }
+
+        const affectedNames = [...destroyedNames, ...turnedNames];
+        let turnSnapshot: Combatant[] | undefined;
+        if (expelledIds.size > 0) {
+          workingList = workingList.map((c) =>
+            expelledIds.has(c.id)
+              ? { ...c, hp: 0, isDead: true, isFleeing: true, hasFled: true, isRevealed: false, lootItems: [], hasActed: true, plannedAction: null }
+              : c
+          );
+          turnSnapshot = workingList.map((c) => ({ ...c }));
+        }
+
+        const outcomeMsg =
+          candidates.length === 0
+            ? `${actor.name} alza su símbolo sagrado, pero no hay muertos vivientes activos en el combate.`
+            : affectedNames.length > 0
+              ? `${actor.name} alza su símbolo sagrado (2d6 = ${d1}+${d2} = ${total}; alcance ${hdBudget} DG) y ${destroyedNames.length > 0 ? `destruye a ${destroyedNames.join(', ')}` : ''}${destroyedNames.length > 0 && turnedNames.length > 0 ? ' y ' : ''}${turnedNames.length > 0 ? `expulsa a ${turnedNames.join(', ')}` : ''} fuera de la escena activa.`
+              : `${actor.name} alza su símbolo sagrado (2d6 = ${d1}+${d2} = ${total}), pero los no muertos resisten la expulsión.`;
+
+        const duelTargets = affectedTargets.length > 0 ? affectedTargets : candidates.map((e) => e.c);
+        const allDestroyed = affectedTargets.length > 0 && destroyedNames.length === affectedTargets.length;
+        const turnDuelClash =
+          duelTargets.length > 0
+            ? {
+                outcome: (affectedTargets.length > 0 ? 'turn' : 'miss') as 'turn' | 'miss',
+                statusBadge: 'turn' as const,
+                weaponKind: 'holy' as const,
+                attacker: {
+                  id: actor.id,
+                  name: actor.name,
+                  isPc: actor.isPc,
+                  isNpcAlly: actor.isNpcAlly,
+                  dead: actor.isDead,
+                },
+                target: {
+                  id: duelTargets[0].id,
+                  name: duelTargets[0].name,
+                  isPc: duelTargets[0].isPc,
+                  isNpcAlly: duelTargets[0].isNpcAlly,
+                  dead: duelTargets[0].isDead,
+                },
+                extraTargets: duelTargets.slice(1).map((u) => ({
+                  id: u.id,
+                  name: u.name,
+                  isPc: u.isPc,
+                  isNpcAlly: u.isNpcAlly,
+                  dead: u.isDead,
+                })),
+                weaponLabel:
+                  affectedTargets.length === 0
+                    ? 'Símbolo Sagrado · Resistido'
+                    : allDestroyed
+                      ? 'Símbolo Sagrado · Destruidos'
+                      : 'Símbolo Sagrado · Expulsar',
+              }
+            : undefined;
+
         steps.push({
           narration: {
             title: `${actor.name} · Expulsar Muertos`,
-            breakdown: `${msg}\nTirada: 2d6 (${d1} + ${d2}) = ${total}`,
-            finalResult: `Resultado: ${total}`,
-            statusType: 'neutral',
+            breakdown: outcomeMsg,
+            finalResult:
+              candidates.length === 0
+                ? 'Sin objetivos'
+                : affectedNames.length > 0
+                  ? `${destroyedNames.length > 0 ? '¡DESTRUIDOS!' : '¡EXPULSADOS!'} (${affectedNames.length})`
+                  : `Fallo (${total})`,
+            statusType: affectedNames.length > 0 ? 'success' : candidates.length === 0 ? 'neutral' : 'failure',
             dice: [{ faces: 6, result: d1 }, { faces: 6, result: d2 }],
+            ...(turnDuelClash ? { duelClash: turnDuelClash } : {}),
           },
-          logText: `[EXPULSAR MUERTOS] ${msg} (2d6 = ${total})`,
-          logCls: 'roll-msg',
+          logText: `[EXPULSAR MUERTOS] ${outcomeMsg}`,
+          logCls: affectedNames.length > 0 ? 'sys-msg' : 'roll-msg',
+          nextList: turnSnapshot,
         });
         continue;
       }
 
       // 4. Flee / Retreat
       if (action?.type === 'flee' || decl?.type === 'flee') {
-        workingList = workingList.map((c) => (c.id === actor.id ? { ...c, isFleeing: true } : c));
+        let movedDist = actor.movementSpentThisRound;
+        if (!actor.isPc && actor.movementSpentThisRound === 0 && actor.movementRemaining > 0) {
+          const opposing = workingList.filter((o) => o.isPc !== actor.isPc && (o.isPc || Boolean(o.isRevealed)) && !o.isDead && !o.hasFled && o.hp > 0);
+          const step = findEscapeStepOnMap(actor, workingList, opposing, actor.movementRemaining, gridCalRef.current);
+          if (step) {
+            movedDist = step.distFeet;
+            workingList = workingList.map((c) =>
+              c.id === actor.id
+                ? {
+                    ...c,
+                    x: step.x,
+                    y: step.y,
+                    movementSpentThisRound: step.distFeet,
+                    movementRemaining: Math.max(0, c.movementRemaining - step.distFeet),
+                    movedThisTurn: true,
+                    isFleeing: true,
+                    autoRetreatBonus: true,
+                  }
+                : c
+            );
+          } else {
+            workingList = workingList.map((c) => (c.id === actor.id ? { ...c, isFleeing: true, autoRetreatBonus: true } : c));
+          }
+        } else {
+          workingList = workingList.map((c) => (c.id === actor.id ? { ...c, isFleeing: true, autoRetreatBonus: true } : c));
+        }
         const snapshot = workingList.map((c) => ({ ...c }));
-        const msg = `${actor.name} da la espalda al combate y huye a toda prisa, perdiendo la cobertura de su escudo (+2 a los ataques enemigos).`;
+        const fleeSpeed = getCombatantExplorationSpeed(actor);
+        const msg = `${actor.name} da la espalda al combate y huye${movedDist > 0 ? ` recorriendo ${movedDist}’` : ''} (máx ${fleeSpeed}’ de exploración; pierde su escudo y concede +2 a los ataques enemigos).`;
         steps.push({
           narration: {
             title: `${actor.name} · Huida`,
@@ -3303,7 +5251,8 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
         continue;
       }
       if (action?.type === 'retreat' || decl?.type === 'retreat') {
-        const msg = `${actor.name} retrocede con cautela manteniendo la guardia en alto (hasta medio movimiento, sin atacar).`;
+        const halfMov = Math.floor(actor.movementTotal / 2);
+        const msg = `${actor.name} retrocede defensivamente${actor.movementSpentThisRound > 0 ? ` ${actor.movementSpentThisRound}’` : ''} manteniendo la guardia en alto (mitad de velocidad de combate: máx ${halfMov}’, sin atacar).`;
         steps.push({
           narration: {
             title: `${actor.name} · Retirada defensiva`,
@@ -3318,8 +5267,101 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
         continue;
       }
 
-      // 5. Melee / Missile Attack
+      // 4B. Stabilize dying ally (automatic when spending full turn beside fallen ally, no roll)
+      if (action?.type === 'stabilize') {
+        const isFallenHealer = actor.isDead || actor.hp <= 0 || Boolean(actor.isAtDeathsDoor) || felledInSide1Ref.current.has(actor.id);
+        const tgt = action.targetId ? workingList.find((c) => c.id === action.targetId) : null;
+        if (isFallenHealer || !tgt || tgt.isDead || tgt.hp > 0 || !tgt.isAtDeathsDoor) {
+          const msg = isFallenHealer
+            ? `${actor.name} cae antes de poder estabilizar a su compañero.`
+            : `${actor.name} intenta estabilizar, pero el objetivo ya no lo necesita o ha muerto.`;
+          steps.push({
+            narration: {
+              title: `${actor.name} · Estabilizar`,
+              breakdown: msg,
+              finalResult: 'Sin efecto',
+              statusType: 'neutral',
+              dice: [],
+            },
+            logText: `[ESTABILIZAR] ${msg}`,
+            logCls: 'sys-msg',
+          });
+          continue;
+        }
+        workingList = workingList.map((c) =>
+          c.id === tgt.id ? { ...c, isStabilized: true } : c
+        );
+        const snapshot = workingList.map((c) => ({ ...c }));
+        const msg = `${actor.name} gasta su turno junto a ${tgt.name} y le aplica primeros auxilios (regla opcional Al Borde de la Muerte: automático, sin tirada). ${tgt.name} queda estabilizado en ${tgt.hp} PG y deja de desangrarse, aunque sigue inconsciente hasta recibir curación.`;
+        steps.push({
+          narration: {
+            title: `${actor.name} → ${tgt.name} · Estabilizar`,
+            breakdown: msg,
+            finalResult: '¡ESTABILIZADO!',
+            statusType: 'success',
+            dice: [],
+          },
+          logText: `[ESTABILIZADO] ${msg}`,
+          logCls: 'sys-msg',
+          nextList: snapshot,
+        });
+        continue;
+      }
+
+      // 5. Monster Breath / Gaze / Aura / Spit OR Standard Melee/Missile Attack
       if (action && (action.type === 'melee' || action.type === 'missile')) {
+        const monsterNotes =
+          actor.fullStats && 'notas' in actor.fullStats && Array.isArray(actor.fullStats.notas)
+            ? actor.fullStats.notas
+            : [];
+        const monsterHd = Math.max(
+          1,
+          parseInt((actor.fullStats as BestiaryMonster | undefined)?.dg || '3', 10) || 3
+        );
+        const monsterAtkSpec = !actor.isPc
+          ? classifyMonsterAttackSpec(actor.name, action.weaponName || '', monsterNotes, monsterHd)
+          : null;
+
+        // 5A. Automatic-hit AoE Breath Weapon, Aura, Gaze, or Spit (Saving Throw required!)
+        if (monsterAtkSpec && monsterAtkSpec.autoHit) {
+          const aimTarget =
+            (action.targetId ? workingList.find((t) => t.id === action.targetId && !t.isDead && t.hp > 0) : null) ||
+            workingList.find((t) => (t.isPc || t.isNpcAlly) && !t.isDead && t.hp > 0);
+          const aimPoint = aimTarget ? { x: aimTarget.x, y: aimTarget.y } : { x: actor.x + 60, y: actor.y };
+          const aoeSpec = monsterAtkSpec.aoe || { shape: 'single', rangeFt: 30 };
+          const affected = findCombatantsInAoe(actor, aimPoint, aoeSpec, workingList.filter((c) => c.isPc || Boolean(c.isRevealed)), gridCal, {
+            includeAllies: false,
+            directTargetId: action.targetId || null,
+          });
+          if (affected.length === 0) {
+            const msg = `${actor.name} desata ${action.weaponName || 'su ataque especial'}, pero ningún enemigo queda dentro del área.`;
+            steps.push({
+              narration: {
+                title: `${actor.name} · ${action.weaponName || 'Área'}`,
+                breakdown: msg,
+                finalResult: 'Sin objetivos alcanzados',
+                statusType: 'neutral',
+                dice: [],
+              },
+              logText: `[ÁREA] ${msg}`,
+              logCls: 'sys-msg',
+            });
+            continue;
+          }
+          const status = pauseOrResolveSaveSpec({
+            actor,
+            title: action.weaponName || 'Ataque especial',
+            sourceName: action.weaponName || 'Ataque especial',
+            spec: monsterAtkSpec,
+            affected,
+            isSpell: false,
+            remainingActorIds,
+          });
+          if (status === 'paused') return;
+          continue;
+        }
+
+        // 5B. Standard Melee / Missile Attacks (possibly with Save rider on hit!)
         const target = workingList.find((t) => t.id === action.targetId);
         if (!target || target.isDead || target.hp <= 0) {
           const msg = `${actor.name} busca a su objetivo, pero ya ha caído antes de recibir el golpe.`;
@@ -3403,10 +5445,9 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
         const vulnBonus = vulnerableTarget ? 2 : 0;
         const totalMod = atkBonus + rangeMod + vulnBonus;
 
-        // Check & consume real monster ammunition / thrown weapon from lootItems
         let ammoNote = '';
         let ammoSnapshotNeeded = false;
-        if (action.type === 'missile' && !actor.isPc) {
+        if (!isPartialResume && action.type === 'missile' && !actor.isPc) {
           if (action.reqAmmo) {
             const availAmmo = countMonsterAmmo(actor.lootItems, action.reqAmmo);
             if (action.fromLoot && availAmmo <= 0) {
@@ -3440,7 +5481,7 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
           }
         }
 
-        for (let strike = 0; strike < atkCount; strike++) {
+        for (let strike = startStrikeIdx; strike < atkCount; strike++) {
           const latestTarget = workingList.find((t) => t.id === target.id);
           if (!latestTarget || latestTarget.isDead || latestTarget.hp <= 0) break;
 
@@ -3453,11 +5494,12 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
           const modDetail = `d20 (${d20})${totalMod !== 0 ? ` ${OSE.fS(totalMod)}` : ''} = ${totalAtk} vs CA ${targetAcAsc}`;
 
           if (hit) {
+            const hasSpecialDmg = /especial|parálisis|petrificación|veneno|hedor|ceguera|amnesia/i.test(dmgFormula) && !/\d+d\d+/i.test(dmgFormula);
             const dmgClean = dmgFormula.replace(/\s*\(x(\d+)\)/i, '');
             const multMatch = dmgFormula.match(/\(x(\d+)\)/i);
             const mult = multMatch ? parseInt(multMatch[1], 10) : 1;
-            const dmgRes = rollDiceFormula(dmgClean);
-            const finalDmg = Math.max(1, dmgRes.total * mult);
+            const dmgRes = hasSpecialDmg ? { total: 0, rolls: [], faces: 6, modifier: 0 } : rollDiceFormula(dmgClean);
+            const finalDmg = hasSpecialDmg ? 0 : Math.max(1, dmgRes.total * mult);
 
             const wasAliveBefore = !latestTarget.isDead && latestTarget.hp > 0;
             const res = applyDamageAndMorale(workingList, target.id, finalDmg);
@@ -3480,17 +5522,39 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
               !res.diedName && wound && wound.severity !== 'none'
                 ? ` — ${target.name} ${wound.phrase}`
                 : '';
-            const fallLine = res.diedName ? `\n† ¡${res.diedName.toUpperCase()} CAE ABATIDO AL SUELO!` : '';
-            const msg = `${opener}, causando ${finalDmg} PG de daño${woundLine}.${res.diedName ? ` ¡${res.diedName} cae abatido al suelo!` : ''}`;
+            const fallLine = res.diedName ? `\n☠︎ ¡${res.diedName.toUpperCase()} CAE ABATIDO AL SUELO!` : '';
+            const dmgPhrase = finalDmg > 0 ? `, causando ${finalDmg} PG de daño` : '';
+            const msg = `${opener}${dmgPhrase}${woundLine}.${res.diedName ? ` ¡${res.diedName} cae abatido al suelo!` : ''}`;
             steps.push({
               narration: {
                 title: `${actor.name}${strikeSuffix} → ${target.name}`,
-                breakdown: `¡IMPACTO! ${opener}, causando ${finalDmg} PG de daño${woundLine}.${fallLine}\nAtaque: ${modDetail}\nDaño: ${dmgFormula} = ${finalDmg}`,
+                breakdown: `¡IMPACTO! ${opener}${dmgPhrase}${woundLine}.${fallLine}\nAtaque: ${modDetail}${finalDmg > 0 ? `\nDaño: ${dmgFormula} = ${finalDmg}` : ''}`,
                 finalResult: res.diedName
-                  ? `† ¡${res.diedName.toUpperCase()} CAE ABATIDO! (${finalDmg} PG de daño)`
-                  : `¡IMPACTO! ${finalDmg} PG de daño${wound && wound.severity !== 'none' ? ` · ${wound.label}` : ''}`,
+                  ? `☠︎ ¡${res.diedName.toUpperCase()} CAE ABATIDO! (${finalDmg} PG)`
+                  : finalDmg > 0
+                    ? `¡IMPACTO! ${finalDmg} PG de daño${wound && wound.severity !== 'none' ? ` · ${wound.label}` : ''}`
+                    : `¡IMPACTO! (${wLabel})`,
                 statusType: 'failure',
                 dice: [{ faces: 20, result: d20 }, ...dmgRes.rolls.map((r) => ({ faces: dmgRes.faces, result: r }))],
+                duelClash: {
+                  outcome: isCrit ? 'crit' : 'hit',
+                  attacker: {
+                    id: actor.id,
+                    name: actor.name,
+                    isPc: actor.isPc,
+                    isNpcAlly: actor.isNpcAlly,
+                    dead: actor.isDead,
+                  },
+                  target: {
+                    id: target.id,
+                    name: target.name,
+                    isPc: target.isPc,
+                    isNpcAlly: target.isNpcAlly,
+                    dead: Boolean(res.diedName),
+                  },
+                  weaponLabel: wLabel,
+                  damageAmount: finalDmg > 0 ? finalDmg : undefined,
+                },
               },
               logText: `[IMPACTO] ${msg} (${modDetail})`,
               logCls: 'roll-msg',
@@ -3499,6 +5563,43 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
                 res.sideEffects.forEach((fn) => fn());
               },
             });
+
+            // Trigger Saving Throw rider if target is still alive and attack carries Poison / Paralysis / Petrification / etc.
+            if (
+              monsterAtkSpec &&
+              monsterAtkSpec.onMeleeHitOnly &&
+              updatedTarget &&
+              !updatedTarget.isDead &&
+              updatedTarget.hp > 0
+            ) {
+              const pInfo = updatedTarget.isPc && updatedTarget.peerId ? playersRef.current[updatedTarget.peerId] || null : null;
+              if (monsterAtkSpec.elfImmune && isCombatantElf(updatedTarget, pInfo)) {
+                steps.push({
+                  narration: {
+                    title: `${updatedTarget.name} · Inmunidad élfica`,
+                    breakdown: `${updatedTarget.name} es un elfo e ignora por completo el efecto paralizante de ${actor.name}.`,
+                    finalResult: 'Inmune a la parálisis',
+                    statusType: 'success',
+                    dice: [],
+                  },
+                  logText: `[INMUNIDAD] ${updatedTarget.name} es inmune a la parálisis de ${actor.name}.`,
+                  logCls: 'sys-msg',
+                });
+              } else {
+                const status = pauseOrResolveSaveSpec({
+                  actor,
+                  title: `${wLabel} (Efecto secundario)`,
+                  sourceName: wLabel,
+                  spec: monsterAtkSpec,
+                  affected: [updatedTarget],
+                  isSpell: false,
+                  remainingActorIds,
+                  partialActorNextStrike:
+                    strike + 1 < atkCount ? { actorId: actor.id, nextStrikeIdx: strike + 1 } : null,
+                });
+                if (status === 'paused') return;
+              }
+            }
           } else {
             const verb = missVerbs[(strike + d20) % missVerbs.length];
             const msg = isFumble
@@ -3512,6 +5613,24 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
                 finalResult: isFumble ? 'PIFIA NATURAL · Fallo' : 'FALLO',
                 statusType: 'failure',
                 dice: [{ faces: 20, result: d20 }],
+                duelClash: {
+                  outcome: isFumble ? 'fumble' : 'miss',
+                  attacker: {
+                    id: actor.id,
+                    name: actor.name,
+                    isPc: actor.isPc,
+                    isNpcAlly: actor.isNpcAlly,
+                    dead: actor.isDead,
+                  },
+                  target: {
+                    id: target.id,
+                    name: target.name,
+                    isPc: target.isPc,
+                    isNpcAlly: target.isNpcAlly,
+                    dead: target.isDead,
+                  },
+                  weaponLabel: wLabel,
+                },
               },
               logText: `[FALLO] ${msg} (${modDetail})`,
               logCls: 'roll-msg',
@@ -3550,18 +5669,217 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
         checkMoraleTriggersAfterDeath(deferredMoraleTriggers, finalWorking);
       }
 
-      const anyRemainingSlow = finalWorking.some((c) => !c.isDead && c.hp > 0 && c.plannedAction?.isSlowWeapon);
+      // Check TPK (Aniquilación Total) or all-PC escape first
+      const anyPcInCombat = finalWorking.some((c) => c.isPc);
+      const survivingPcs = finalWorking.filter((c) => c.isPc && !c.isDead && !c.hasFled).length;
+      if (anyPcInCombat && survivingPcs === 0 && combatActiveRef.current) {
+        const anyFledPc = finalWorking.some((c) => c.isPc && c.hasFled);
+        setCombatActive(false);
+        setCombatPhase('idle');
+        setRoundNumber(1);
+        setIsFreeSurpriseRound(false);
+        setRoundIsSimultaneous(false);
+        setPlayerDecls({});
+        setMonsterDecls({});
+        setActiveSide(null);
+        setActiveActorId(null);
+        setSelectedTargetId(null);
+        syncStateToPlayers({
+          combatActive: false,
+          phase: 'idle',
+          roundNumber: 1,
+          isFreeSurpriseRound: false,
+          roundIsSimultaneous: false,
+          combatants: finalWorking,
+          activeSide: null,
+          activeActorId: null,
+        });
+        if (anyFledPc) {
+          addLog('[HUIDA DEL GRUPO] Todos los aventureros supervivientes han escapado de la escena.', 'sys-msg');
+          enqueueDramaticBanner({
+            kind: 'victory',
+            title: '¡HUIDA DEL GRUPO!',
+            subtitle: 'Los supervivientes logran escapar de la escena.',
+            durationMs: 3600,
+          }, true);
+        } else {
+          addLog('[ANIQUILACIÓN TOTAL] Todos los aventureros han perecido. Fin del combate.', 'alert-msg');
+          enqueueDramaticBanner({
+            kind: 'tpk',
+            title: '¡ANIQUILACIÓN TOTAL!',
+            subtitle: 'Todo el grupo ha perecido. Solo queda el silencio en la oscuridad.',
+            durationMs: 4200,
+          }, true);
+        }
+        return;
+      }
+
+      // Check Victory Condition: all enemies defeated, fleeing, or expelled
+      const livingEnemies = finalWorking.filter((c) => !c.isPc && !c.isDead && !c.isFleeing && !c.hasFled && c.hp > 0).length;
+      if (livingEnemies === 0 && combatActiveRef.current) {
+        const victoryList = finalWorking.map((c) =>
+          !c.isPc && c.isFleeing ? { ...c, hasFled: true, isRevealed: false, lootItems: [], plannedAction: null } : c
+        );
+        setCombatants(victoryList);
+        setCombatActive(false);
+        setCombatPhase('idle');
+        setRoundNumber(1);
+        setIsFreeSurpriseRound(false);
+        setRoundIsSimultaneous(false);
+        setPlayerDecls({});
+        setMonsterDecls({});
+        setActiveSide(null);
+        setActiveActorId(null);
+        setSelectedTargetId(null);
+        syncStateToPlayers({
+          combatActive: false,
+          phase: 'idle',
+          roundNumber: 1,
+          isFreeSurpriseRound: false,
+          roundIsSimultaneous: false,
+          combatants: victoryList,
+          activeSide: null,
+          activeActorId: null,
+        });
+        addLog('[VICTORIA] ¡Todos los enemigos han sido derrotados o expulsados! El combate ha finalizado con éxito.', 'sys-msg');
+        enqueueDramaticBanner({
+          kind: 'victory',
+          title: '¡VICTORIA!',
+          subtitle: 'Todos los enemigos han caído o huido. El grupo prevalece.',
+          durationMs: 3800,
+        }, true);
+        return;
+      }
 
       const finishRoundAndBleed = (currList: Combatant[]) => {
-        let nextList = currList;
-        if (editionRef.current === '2026' && houseRules2026Ref.current.deathsDoor) {
-          nextList = currList.map((c) => {
-            if (c.isPc && !c.isDead && c.hp <= 0 && c.hp > -10) {
+        // Resolve escape attempts for combatants who entered Flee ('Huida') and survived the round using OSE speed comparison
+        const escapedSnap = currList.map((c) => ({ ...c }));
+        const newlyEscapedPcPeers: { peerId: string; name: string }[] = [];
+        const failedFleePcNotices: { peerId: string; message: string }[] = [];
+        let nextList = currList.map((c) => {
+          if (c.isFleeing && !c.hasFled) {
+            const evalRes = evaluateCombatantEscapeOnMap(c, escapedSnap);
+            if (evalRes.canEscape) {
+              if (c.isPc) {
+                if (c.peerId) newlyEscapedPcPeers.push({ peerId: c.peerId, name: c.name });
+                addLog(
+                  `[HUIDA EXITOSA] ${c.name} (${evalRes.moverSpeed}’) supera a ${evalRes.fastestPursuerName ? `${evalRes.fastestPursuerName} (${evalRes.fastestPursuerSpeed}’)` : 'sus perseguidores'} y escapa de la escena.`,
+                  'sys-msg'
+                );
+                return { ...c, hasFled: true, isRevealed: false, plannedAction: null };
+              }
+              addLog(
+                `[HUIDA EXITOSA] ${c.name} (${evalRes.moverSpeed}’) supera en velocidad a sus perseguidores y escapa sin dejar botín.`,
+                'sys-msg'
+              );
+              return { ...c, hasFled: true, isRevealed: false, lootItems: [], plannedAction: null };
+            }
+            if (evalRes.reason === 'outpaced_by_pursuers') {
+              const failMsg = `${c.name} (${evalRes.moverSpeed}’ expl.) no logra huir: ${evalRes.fastestPursuerName} (${evalRes.fastestPursuerSpeed}’ expl.) es igual o más rápido.`;
+              addLog(`[HUIDA FALLIDA] ${failMsg}`, 'alert-msg');
+              if (c.isPc) {
+                if (c.peerId && !c.peerId.startsWith('bot_')) {
+                  failedFleePcNotices.push({ peerId: c.peerId, message: failMsg });
+                }
+                return { ...c, isFleeing: false, autoRetreatBonus: false, plannedAction: null };
+              }
+            }
+          }
+          return c;
+        });
+
+        newlyEscapedPcPeers.forEach((ep) => {
+          hostRef.current?.sendTo(ep.peerId, { type: 'PC_FLED', payload: { charName: ep.name } });
+        });
+        failedFleePcNotices.forEach((fn) => {
+          hostRef.current?.sendTo(fn.peerId, {
+            type: 'DM_BROADCAST',
+            payload: {
+              title: 'HUIDA IMPEDIDA',
+              message: `${fn.message}\n\nSegún el reglamento OSE, solo puedes escapar si tu velocidad supera a la de los enemigos activos. Tendrás que soltar carga, distraerlos o combatir.`,
+            },
+          });
+        });
+
+        // Re-check if all remaining PCs fled or perished
+        const hasPcs = nextList.some((c) => c.isPc);
+        if (hasPcs && nextList.filter((c) => c.isPc && !c.isDead && !c.hasFled).length === 0 && combatActiveRef.current) {
+          const anyFledPc = nextList.some((c) => c.isPc && c.hasFled);
+          setCombatants(nextList);
+          setCombatActive(false);
+          setCombatPhase('idle');
+          setActiveSide(null);
+          setActiveActorId(null);
+          syncStateToPlayers({
+            combatActive: false,
+            phase: 'idle',
+            combatants: nextList,
+            activeSide: null,
+            activeActorId: null,
+          });
+          if (anyFledPc) {
+            addLog('[HUIDA DEL GRUPO] Todos los aventureros supervivientes han escapado de la escena.', 'sys-msg');
+            enqueueDramaticBanner({
+              kind: 'victory',
+              title: '¡HUIDA DEL GRUPO!',
+              subtitle: 'Los supervivientes logran escapar de la escena.',
+              durationMs: 3600,
+            }, true);
+          } else {
+            addLog('[ANIQUILACIÓN TOTAL] Todos los aventureros han perecido. Fin del combate.', 'alert-msg');
+            enqueueDramaticBanner({
+              kind: 'tpk',
+              title: '¡ANIQUILACIÓN TOTAL!',
+              subtitle: 'Todo el grupo ha perecido. Solo queda el silencio en la oscuridad.',
+              durationMs: 4200,
+            }, true);
+          }
+          return;
+        }
+
+        // Re-check victory if escaping monsters left 0 active enemies
+        if (nextList.filter((c) => !c.isPc && !c.isDead && !c.isFleeing && !c.hasFled && c.hp > 0).length === 0 && combatActiveRef.current) {
+          const victoryList = nextList.map((c) =>
+            !c.isPc && c.isFleeing ? { ...c, hasFled: true, isRevealed: false, lootItems: [], plannedAction: null } : c
+          );
+          setCombatants(victoryList);
+          setCombatActive(false);
+          setCombatPhase('idle');
+          setActiveSide(null);
+          setActiveActorId(null);
+          syncStateToPlayers({
+            combatActive: false,
+            phase: 'idle',
+            combatants: victoryList,
+            activeSide: null,
+            activeActorId: null,
+          });
+          addLog('[VICTORIA] ¡Todos los enemigos han caído o huido de la escena!', 'sys-msg');
+          enqueueDramaticBanner({
+            kind: 'victory',
+            title: '¡VICTORIA!',
+            subtitle: 'Todos los enemigos han caído o huido. El grupo prevalece.',
+            durationMs: 3800,
+          }, true);
+          return;
+        }
+
+        if (houseRules2026Ref.current.deathsDoor) {
+          nextList = nextList.map((c) => {
+            if (c.isPc && !c.isDead && !c.hasFled && !c.isStabilized && c.hp <= 0 && c.hp > -10) {
               const nextHp = c.hp - 1;
               const died = nextHp <= -10;
               if (c.peerId) {
                 hostRef.current?.sendTo(c.peerId, { type: 'APPLY_HP_DELTA', payload: { newHp: nextHp } });
                 if (died) hostRef.current?.sendTo(c.peerId, { type: 'PC_DEATH', payload: {} });
+              }
+              if (died) {
+                enqueueDramaticBanner({
+                  kind: 'death_pc',
+                  title: `¡${c.name.toUpperCase()} HA CAÍDO!`,
+                  subtitle: pickPcDeathLine(c.name),
+                  durationMs: 2800,
+                }, true);
               }
               addLog(
                 died
@@ -3569,10 +5887,23 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
                   : `[DESANGRAMIENTO] ${c.name} pierde 1 PG al borde de la muerte (${nextHp} PG).`,
                 'alert-msg'
               );
-              return { ...c, hp: nextHp, isDead: died, isAtDeathsDoor: !died };
+              return { ...c, hp: nextHp, isDead: died, isAtDeathsDoor: !died, isStabilized: false };
             }
             return c;
           });
+          if (hasPcs && nextList.filter((c) => c.isPc && !c.isDead && !c.hasFled).length === 0 && combatActiveRef.current) {
+            setCombatants(nextList);
+            setCombatActive(false);
+            setCombatPhase('idle');
+            addLog('[ANIQUILACIÓN TOTAL] El último superviviente se ha desangrado. Fin del combate.', 'alert-msg');
+            enqueueDramaticBanner({
+              kind: 'tpk',
+              title: '¡ANIQUILACIÓN TOTAL!',
+              subtitle: 'Todo el grupo ha perecido. Solo queda el silencio en la oscuridad.',
+              durationMs: 4200,
+            }, true);
+            return;
+          }
         }
         hostRef.current?.broadcast({ type: 'ROUND_END_ADVANCE', payload: { rounds: 1 } });
         const nextRoundNum = currentRoundSnapshot + 1;
@@ -3581,26 +5912,13 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
       };
 
       if (sideToResolve === 'both') {
-        if (anyRemainingSlow || anySlowDeferred) {
-          setActiveSide(null);
-          setCombatPhase('slow_resolution');
-          addLog(`[ASALTO ${currentRoundSnapshot} · SIMULTÁNEO] Fase final: Armas Lentas pendientes de resolver.`, 'sys-msg');
-        } else {
-          finishRoundAndBleed(finalWorking);
-        }
+        finishRoundAndBleed(finalWorking);
         return;
       }
 
       if (currentPhaseSnapshot === 'side1_input') {
         if (isSurpriseSingleTurn) {
-          // Only the surprising side acted in the free surprise round
-          if (anyRemainingSlow || anySlowDeferred) {
-            setActiveSide(null);
-            setCombatPhase('slow_resolution');
-            addLog(`[ASALTO ${currentRoundSnapshot} · SORPRESA] Fase final: Armas Lentas pendientes.`, 'sys-msg');
-          } else {
-            finishRoundAndBleed(finalWorking);
-          }
+          finishRoundAndBleed(finalWorking);
           return;
         }
         const nextSide = roundSecondSideRef.current;
@@ -3615,20 +5933,14 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
               : 'TURNO DE LOS ENEMIGOS'
         );
       } else if (currentPhaseSnapshot === 'side2_input') {
-        if (anyRemainingSlow || anySlowDeferred) {
-          setActiveSide(null);
-          setCombatPhase('slow_resolution');
-          addLog(`[ASALTO ${currentRoundSnapshot}] Fase final: Armas Lentas pendientes de resolver.`, 'sys-msg');
-        } else {
-          finishRoundAndBleed(finalWorking);
-        }
-      } else if (currentPhaseSnapshot === 'slow_resolution') {
         finishRoundAndBleed(finalWorking);
       }
     };
 
     if (steps.length === 0) {
-      addLog(`[ASALTO ${currentRoundSnapshot}] Ninguna acción declarada para este bando.`, 'sys-msg');
+      if (!resumeState) {
+        addLog(`[ASALTO ${currentRoundSnapshot}] Ninguna acción declarada para este bando.`, 'sys-msg');
+      }
       advanceAfterSequence();
       return;
     }
@@ -3685,7 +5997,7 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
   };
 
   const rollMoraleForGroup = (baseType: string) => {
-    const rep = combatantsRef.current.find((c) => !c.isPc && !c.isDead && c.name.replace(/\s*\d+$/, '').trim() === baseType);
+    const rep = combatantsRef.current.find((c) => !c.isPc && Boolean(c.isRevealed) && !c.isDead && c.name.replace(/\s*\d+$/, '').trim() === baseType);
     const targetMorale = rep?.morale || 7;
     const d1 = Math.floor(Math.random() * 6) + 1;
     const d2 = Math.floor(Math.random() * 6) + 1;
@@ -3693,7 +6005,7 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
     const stays = total <= targetMorale;
     if (!stays) {
       setCombatants((prev) =>
-        prev.map((c) => (!c.isPc && !c.isDead && c.name.replace(/\s*\d+$/, '').trim() === baseType ? { ...c, isFleeing: true } : c))
+        prev.map((c) => (!c.isPc && Boolean(c.isRevealed) && !c.isDead && c.name.replace(/\s*\d+$/, '').trim() === baseType ? { ...c, isFleeing: true } : c))
       );
     }
     setShowMoraleModal(false);
@@ -3770,8 +6082,9 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
         const rows = detected ? detected.rows : Math.max(6, Math.round(nh / 40));
         const cellW = Number((nw / cols).toFixed(2));
         const cellH = detected ? Number((nh / rows).toFixed(2)) : cellW;
+        const prevCal = gridCalRef.current;
         const nextCal: GridCalibration = {
-          ...gridCal,
+          ...prevCal,
           url: dataUrl,
           naturalWidth: nw,
           naturalHeight: nh,
@@ -3782,8 +6095,15 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
           originOffsetX: 0,
           originOffsetY: 0,
           lockAspect: !detected || Math.abs(cellW - cellH) < 0.5,
+          fogEnabled: false,
+          fogShapes: [],
+          walls: [],
+          collisionShapes: [],
+          collisionDefaultBlocked: false,
+          partySpawn: null,
+          stagedTokens: undefined,
         };
-        setGridCal(nextCal);
+        applyMapSceneTransition(prevCal, nextCal);
         setSnippet(null);
         addLog(
           `[MAPA] Cargado "${file.name}" (${nw}×${nh} px${detected ? `, cuadrícula autodetectada ${cols}×${rows}` : ''}).`,
@@ -3797,7 +6117,9 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
   };
 
   const resetGridBackground = () => {
-    setGridCal({ ...DEFAULT_GRID, scaleFeet: gridCal.scaleFeet });
+    const prevCal = gridCalRef.current;
+    const nextCal: GridCalibration = { ...DEFAULT_GRID, scaleFeet: prevCal.scaleFeet };
+    applyMapSceneTransition(prevCal, nextCal);
     setSnippet(null);
     addLog('[MAPA] Mapa retirado — modo abstracto activo.', 'sys-msg');
   };
@@ -3826,33 +6148,222 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
     });
   };
 
+  const persistCalibrationForMap = (nextCal: GridCalibration) => {
+    setGridCal(nextCal);
+    saveMapCalibrationToStorage(nextCal);
+    if (nextCal.url) {
+      const savedFields = extractPersistableCalibration(nextCal);
+      setParsedModule((prev) => {
+        if (!prev) return prev;
+        let changed = false;
+        const nextMaps = prev.maps.map((m) => {
+          if (m.url !== nextCal.url) return m;
+          changed = true;
+          return {
+            ...m,
+            calibration: {
+              ...m.calibration,
+              ...savedFields,
+              playerUrl: m.calibration?.playerUrl ?? nextCal.playerUrl,
+            },
+          };
+        });
+        return changed ? { ...prev, maps: nextMaps } : prev;
+      });
+    }
+  };
+
+  const snapshotCurrentMapScene = (cal: GridCalibration, list: Combatant[]) => {
+    if (!cal.url) return;
+    const partyPositions: Record<string, { x: number; y: number; roundStartX?: number; roundStartY?: number }> = {};
+    const npcs: Combatant[] = [];
+    for (const c of list) {
+      if (c.isPc) {
+        partyPositions[c.id] = { x: c.x, y: c.y, roundStartX: c.roundStartX, roundStartY: c.roundStartY };
+      } else {
+        npcs.push({ ...c });
+      }
+    }
+    mapRuntimeScenesRef.current = {
+      ...mapRuntimeScenesRef.current,
+      [cal.url]: { partyPositions, npcs },
+    };
+    saveMapScenesToStorage(mapRuntimeScenesRef.current);
+  };
+
+  const applyMapSceneTransition = (prevCal: GridCalibration, nextCal: GridCalibration) => {
+    const currentList = combatantsRef.current;
+    if (prevCal.url && prevCal.url !== nextCal.url) {
+      snapshotCurrentMapScene(prevCal, currentList);
+    }
+    setGridCal(nextCal);
+    gridCalRef.current = nextCal;
+
+    // Only swap tokens when switching between different map URLs
+    if (prevCal.url === nextCal.url) return;
+
+    const savedScene = nextCal.url ? mapRuntimeScenesRef.current[nextCal.url] : undefined;
+    const nextNpcs: Combatant[] = savedScene
+      ? savedScene.npcs.map((n) => ({ ...n }))
+      : Array.isArray(nextCal.stagedTokens)
+        ? nextCal.stagedTokens.map((n) => ({ ...n }))
+        : [];
+
+    const pcs = currentList.filter((c) => c.isPc);
+    const placed: Combatant[] = [...nextNpcs];
+    const nw = nextCal.naturalWidth || 800;
+    const nh = nextCal.naturalHeight || 600;
+
+    const nextPcs: Combatant[] = pcs.map((pc) => {
+      const savedPos = savedScene?.partyPositions?.[pc.id];
+      const hasValidSaved =
+        savedPos &&
+        savedPos.x >= 0 &&
+        savedPos.x <= nw &&
+        savedPos.y >= 0 &&
+        savedPos.y <= nh;
+      const targetPos = hasValidSaved
+        ? { x: savedPos.x, y: savedPos.y }
+        : findSpawnCellNear(placed, nextCal.partySpawn, nextCal, pc.gridSize);
+      const updatedPc: Combatant = {
+        ...pc,
+        x: targetPos.x,
+        y: targetPos.y,
+        roundStartX: hasValidSaved && typeof savedPos.roundStartX === 'number' ? savedPos.roundStartX : targetPos.x,
+        roundStartY: hasValidSaved && typeof savedPos.roundStartY === 'number' ? savedPos.roundStartY : targetPos.y,
+      };
+      placed.push(updatedPc);
+      return updatedPc;
+    });
+
+    const nextCombatants = [...nextPcs, ...nextNpcs];
+    const validIds = new Set(nextCombatants.map((c) => c.id));
+    if (activeActorId && !validIds.has(activeActorId)) setActiveActorId(null);
+    if (selectedTargetId && !validIds.has(selectedTargetId)) setSelectedTargetId(null);
+    setShowEncounterBand(false);
+    setSelectedMapTokenIds([]);
+    setClearMapSelectionSignal((n) => n + 1);
+    combatantsRef.current = nextCombatants;
+    setCombatants(nextCombatants);
+  };
+
+  const setPartySpawnFromCurrent = () => {
+    const cal = gridCalRef.current;
+    if (!cal.url) {
+      setDialog({ title: 'SIN MAPA CARGADO', message: 'Carga primero un mapa para fijar el punto de aparición del grupo.', mode: 'alert' });
+      return;
+    }
+    const pcs = combatantsRef.current.filter((c) => c.isPc && !c.isDead);
+    const pool = pcs.length > 0 ? pcs : combatantsRef.current.filter((c) => c.isPc);
+    if (pool.length === 0) {
+      setDialog({ title: 'SIN TOKENS DE GRUPO', message: 'Coloca al menos un token de PJ en el tablero para fijar la entrada.', mode: 'alert' });
+      return;
+    }
+    const avgX = Math.round(pool.reduce((acc, c) => acc + c.x, 0) / pool.length);
+    const avgY = Math.round(pool.reduce((acc, c) => acc + c.y, 0) / pool.length);
+    const nextCal: GridCalibration = { ...cal, partySpawn: { x: avgX, y: avgY } };
+    persistCalibrationForMap(nextCal);
+    snapshotCurrentMapScene(nextCal, combatantsRef.current);
+    addLog(`[MAPA] Punto de inicio del grupo fijado en (${avgX}, ${avgY}).`, 'sys-msg');
+  };
+
+  const movePartyToMapSpawn = () => {
+    const cal = gridCalRef.current;
+    if (!cal.url) {
+      setDialog({ title: 'SIN MAPA CARGADO', message: 'Carga primero un mapa.', mode: 'alert' });
+      return;
+    }
+    const list = combatantsRef.current;
+    const pcs = list.filter((c) => c.isPc);
+    if (pcs.length === 0) {
+      setDialog({ title: 'SIN TOKENS DE GRUPO', message: 'No hay fichas de PJ en el tablero.', mode: 'alert' });
+      return;
+    }
+    const npcs = list.filter((c) => !c.isPc);
+    const placed: Combatant[] = [...npcs];
+    const movedPcs = pcs.map((pc) => {
+      const pos = findSpawnCellNear(placed, cal.partySpawn, cal, pc.gridSize);
+      const updated = { ...pc, x: pos.x, y: pos.y, roundStartX: pos.x, roundStartY: pos.y };
+      placed.push(updated);
+      return updated;
+    });
+    const nextList = [...movedPcs, ...npcs];
+    combatantsRef.current = nextList;
+    setCombatants(nextList);
+    snapshotCurrentMapScene(cal, nextList);
+    addLog(
+      cal.partySpawn
+        ? '[MAPA] Grupo reunido en el punto de inicio guardado.'
+        : '[MAPA] Grupo reunido en la entrada por defecto (no había inicio fijado).',
+      'sys-msg'
+    );
+  };
+
+  const saveSceneStagedTokens = () => {
+    const cal = gridCalRef.current;
+    if (!cal.url) {
+      setDialog({ title: 'SIN MAPA CARGADO', message: 'Carga primero un mapa para guardar su escena.', mode: 'alert' });
+      return;
+    }
+    const npcs = combatantsRef.current.filter((c) => !c.isPc).map((n) => ({ ...n }));
+    const nextCal: GridCalibration = { ...cal, stagedTokens: npcs };
+    persistCalibrationForMap(nextCal);
+    snapshotCurrentMapScene(nextCal, combatantsRef.current);
+    addLog(`[MAPA] Escena guardada: ${npcs.length} enemigos/PNJ preparados para este mapa.`, 'sys-msg');
+  };
+
   const loadModuleMapEntry = (mapEntry: ParsedMapEntry) => {
     const img = new Image();
     img.onload = () => {
-      const nw = img.naturalWidth || mapEntry.calibration?.naturalWidth || 800;
-      const nh = img.naturalHeight || mapEntry.calibration?.naturalHeight || 520;
-      const cw = mapEntry.calibration?.cellWidthPx || 40;
-      const ch = mapEntry.calibration?.cellHeightPx || 40;
-      setGridCal((p) => ({
-        ...p,
+      const prevCal = gridCalRef.current;
+      const saved = loadSavedMapCalibrations()[mapEntry.url];
+      const merged: Partial<GridCalibration> = {
+        ...mapEntry.calibration,
+        ...(saved || {}),
+      };
+      const nw = img.naturalWidth || merged.naturalWidth || 800;
+      const nh = img.naturalHeight || merged.naturalHeight || 520;
+      const cw = merged.cellWidthPx || 40;
+      const ch = merged.cellHeightPx || 40;
+      const nextCal: GridCalibration = {
+        ...prevCal,
         url: mapEntry.url,
         playerUrl: mapEntry.calibration?.playerUrl,
         naturalWidth: nw,
         naturalHeight: nh,
-        gridColumns: mapEntry.calibration?.gridColumns || Math.max(8, Math.round(nw / cw)),
-        gridRows: mapEntry.calibration?.gridRows || Math.max(6, Math.round(nh / ch)),
+        gridColumns: merged.gridColumns || Math.max(8, Math.round(nw / cw)),
+        gridRows: merged.gridRows || Math.max(6, Math.round(nh / ch)),
         cellWidthPx: cw,
         cellHeightPx: ch,
-        originOffsetX: mapEntry.calibration?.originOffsetX ?? 0,
-        originOffsetY: mapEntry.calibration?.originOffsetY ?? 0,
-        scaleFeet: mapEntry.calibration?.scaleFeet ?? 10,
-        snapToGrid: mapEntry.calibration?.snapToGrid ?? true,
-        showGrid: mapEntry.calibration?.showGrid ?? true,
-        walls: mapEntry.calibration?.walls ? [...mapEntry.calibration.walls] : [],
-        collisionShapes: mapEntry.calibration?.collisionShapes ? [...mapEntry.calibration.collisionShapes] : [],
-      }));
+        originOffsetX: merged.originOffsetX ?? 0,
+        originOffsetY: merged.originOffsetY ?? 0,
+        lockAspect: merged.lockAspect ?? true,
+        scaleFeet: merged.scaleFeet ?? 10,
+        snapToGrid: merged.snapToGrid ?? true,
+        showGrid: merged.showGrid ?? true,
+        gridColor: merged.gridColor ?? prevCal.gridColor,
+        gridOpacity: merged.gridOpacity ?? prevCal.gridOpacity,
+        fogEnabled: merged.fogEnabled ?? false,
+        fogShapes: Array.isArray(merged.fogShapes) ? [...merged.fogShapes] : [],
+        walls: Array.isArray(merged.walls) ? [...merged.walls] : [],
+        collisionShapes: Array.isArray(merged.collisionShapes) ? [...merged.collisionShapes] : [],
+        collisionDefaultBlocked: Boolean(merged.collisionDefaultBlocked),
+        partySpawn: saved?.partySpawn ?? mapEntry.calibration?.partySpawn ?? null,
+        stagedTokens: Array.isArray(saved?.stagedTokens)
+          ? saved.stagedTokens.map((t) => ({ ...t }))
+          : Array.isArray(mapEntry.calibration?.stagedTokens)
+            ? mapEntry.calibration.stagedTokens.map((t) => ({ ...t }))
+            : undefined,
+      };
+      applyMapSceneTransition(prevCal, nextCal);
       setSnippet(null);
       setDmMapView('marked');
+      const mapHint = stripAccents(`${mapEntry.title || ''} ${mapEntry.url || ''}`);
+      if (/superficie|exterior|surface|wilderness|bosque|forest|overland/.test(mapHint)) {
+        setStagingEnvironment('wilderness');
+      } else {
+        setStagingEnvironment('dungeon');
+      }
       addLog(`[MAPA DE MÓDULO] "${mapEntry.title}" cargado en tablero táctico.`, 'sys-msg');
     };
     img.src = mapEntry.url;
@@ -3863,10 +6374,19 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
     setOpenRooms({ area_1: true });
     setCollapsedChapters({});
     setActiveZoneId('qs_general');
+    setFavoriteLists((prev) => ({
+      ...prev,
+      quickstart_lorgg: {
+        name: 'Los Santuarios de Lodo de Lorgg (Inicio)',
+        monsters: QUICKSTART_ADVENTURE_MONSTERS.map((m) => m.nombre),
+      },
+    }));
+    setActiveFavList('quickstart_lorgg');
+    setUseActiveListOnly(true);
     if (QUICKSTART_ADVENTURE_MODULE.maps.length > 0 && !gridCal.url) {
       loadModuleMapEntry(QUICKSTART_ADVENTURE_MODULE.maps[0]);
     }
-    addLog(`[MÓDULO PRECARGADO] "${QUICKSTART_ADVENTURE_MODULE.title}" listo para jugar (2 mapas, 20 áreas, tabla de encuentros y monstruos).`, 'sys-msg');
+    addLog(`[MÓDULO PRECARGADO] "${QUICKSTART_ADVENTURE_MODULE.title}" listo para jugar (2 mapas, 20 áreas, lista de enemigos y encuentros).`, 'sys-msg');
   };
 
   const handleLoadModuleFile = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -4035,6 +6555,9 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
   };
 
   const saveCampaignJson = () => {
+    if (gridCalRef.current.url) {
+      snapshotCurrentMapScene(gridCalRef.current, combatantsRef.current);
+    }
     const payload = {
       version: 'ose-vtt-2026',
       room: roomInput,
@@ -4042,6 +6565,7 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
       combatants,
       groundItems,
       gridCal,
+      mapScenes: mapRuntimeScenesRef.current,
       favoriteLists,
       logs: logs.slice(0, 60),
     };
@@ -4063,9 +6587,21 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
       try {
         const d = JSON.parse(String(ev.target?.result || '{}'));
         if (d.masterClock) setMasterClock(d.masterClock);
-        if (Array.isArray(d.combatants)) setCombatants(d.combatants);
+        if (d.mapScenes && typeof d.mapScenes === 'object') {
+          mapRuntimeScenesRef.current = { ...mapRuntimeScenesRef.current, ...d.mapScenes };
+          saveMapScenesToStorage(mapRuntimeScenesRef.current);
+        }
+        if (Array.isArray(d.combatants)) {
+          setCombatants(
+            d.combatants.map((c: Combatant) =>
+              !c.isPc && c.portraitUrl === undefined
+                ? { ...c, portraitUrl: resolveMonsterPortraitUrl(c.name, undefined, customMonsterTokens) }
+                : c
+            )
+          );
+        }
         if (Array.isArray(d.groundItems)) setGroundItems(d.groundItems);
-        if (d.gridCal) setGridCal(d.gridCal);
+        if (d.gridCal) persistCalibrationForMap(d.gridCal);
         if (d.favoriteLists) setFavoriteLists(d.favoriteLists);
         addLog('[CAMPAÑA] Archivo de campaña restaurado.', 'sys-msg');
       } catch {
@@ -4081,14 +6617,39 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
   // =========================================================================
   const connectedList = Object.values(players);
   const onlinePlayers = connectedList.filter((p) => p.isConnected);
-  const unrevealedCount = combatants.filter((c) => !c.isPc && !c.isRevealed).length;
+  const unrevealedCount = combatants.filter((c) => !c.isPc && !c.isRevealed && !c.isDead).length;
+  const selectedUnrevealedEnemies = useMemo(() => {
+    if (selectedMapTokenIds.length === 0) return [];
+    const selSet = new Set(selectedMapTokenIds);
+    return combatants.filter((c) => !c.isPc && !c.isRevealed && !c.isDead && selSet.has(c.id));
+  }, [combatants, selectedMapTokenIds]);
+  const selectedUnrevealedCount = selectedUnrevealedEnemies.length;
+  const allBestiaryPool = useMemo(() => {
+    const byName = new Map<string, BestiaryMonster>();
+    BESTIARIO.forEach((m) => byName.set(stripAccents(m.nombre), m));
+    parsedModule?.chapters.forEach((ch) => {
+      ch.rooms.forEach((r) => {
+        r.monsters.forEach((mm) => {
+          if (mm.bestiary) {
+            const k = stripAccents(mm.bestiary.nombre);
+            if (!byName.has(k)) byName.set(k, mm.bestiary);
+          }
+        });
+      });
+    });
+    return Array.from(byName.values());
+  }, [parsedModule]);
+
+  const showActiveListOnlyEffective =
+    useActiveListOnly && activeFavList !== 'all' && Boolean(favoriteLists[activeFavList]);
+
   const activeFavPool = useMemo(() => {
-    if (activeFavList !== 'all' && favoriteLists[activeFavList]) {
-      const setNames = new Set(favoriteLists[activeFavList].monsters);
-      return BESTIARIO.filter((m) => setNames.has(m.nombre));
+    if (showActiveListOnlyEffective && favoriteLists[activeFavList]) {
+      const setNames = new Set(favoriteLists[activeFavList].monsters.map((n) => stripAccents(n)));
+      return allBestiaryPool.filter((m) => setNames.has(stripAccents(m.nombre)));
     }
-    return BESTIARIO;
-  }, [activeFavList, favoriteLists]);
+    return allBestiaryPool;
+  }, [showActiveListOnlyEffective, activeFavList, favoriteLists, allBestiaryPool]);
 
   const filteredTreasures = useMemo(() => {
     const q = stripAccents(treasureSearch);
@@ -4107,10 +6668,54 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
   const spellMonsterObj = monsterSpellsModalId ? combatants.find((c) => c.id === monsterSpellsModalId) || null : null;
   const targetPickMonsterObj = monsterTargetPickId ? combatants.find((c) => c.id === monsterTargetPickId) || null : null;
 
-  const livingPcsForDecl = combatants.filter((c) => c.isPc && !c.isDead && c.hp > 0);
+  const activeAoePreview = useMemo<AoePreviewOverlay | null>(() => {
+    if (!combatActive || !activeActorId) return null;
+    const actor = combatants.find((c) => c.id === activeActorId && !c.isDead && c.hp > 0);
+    if (!actor || actor.isPc) return null;
+    const mDecl = monsterDecls[actor.id];
+    const isSpellMode = mDecl?.type === 'spell' || actor.plannedAction?.type === 'spell';
+    let spec: SaveSpec | null = null;
+    let label = '';
+    if (isSpellMode) {
+      const spName = actor.plannedAction?.spellName || mDecl?.spellName || '';
+      if (!spName) return null;
+      const hd = Math.max(1, parseInt((actor.fullStats as BestiaryMonster | undefined)?.dg || '5', 10) || 5);
+      spec = classifySpellSaveAndAoe(spName, hd, edition);
+      label = spName;
+    } else {
+      const atk = actor.attacks[actor.selectedAttackIdx] || actor.attacks[0];
+      if (!atk) return null;
+      const notes =
+        actor.fullStats && 'notas' in actor.fullStats && Array.isArray(actor.fullStats.notas)
+          ? actor.fullStats.notas
+          : [];
+      const hd = Math.max(1, parseInt((actor.fullStats as BestiaryMonster | undefined)?.dg || '3', 10) || 3);
+      spec = classifyMonsterAttackSpec(actor.name, atk.name, notes, hd);
+      label = atk.name;
+    }
+    if (!spec?.aoe || spec.onMeleeHitOnly) return null;
+    const targetId = actor.plannedAction?.targetId || selectedTargetId;
+    const aimTarget =
+      (targetId ? combatants.find((c) => c.id === targetId && !c.isDead && c.hp > 0) : null) ||
+      combatants.find((c) => (c.isPc || c.isNpcAlly) && !c.isDead && c.hp > 0);
+    return {
+      shape: spec.aoe.shape,
+      originX: actor.x,
+      originY: actor.y,
+      aimX: aimTarget ? aimTarget.x : actor.x + 80,
+      aimY: aimTarget ? aimTarget.y : actor.y,
+      rangeFt: spec.aoe.rangeFt,
+      widthFt: spec.aoe.widthFt,
+      radiusFt: spec.aoe.radiusFt,
+      originGridSize: actor.gridSize,
+      label: `${label} (${spec.saveType})`,
+    };
+  }, [combatActive, activeActorId, combatants, monsterDecls, selectedTargetId, edition]);
+
+  const livingPcsForDecl = combatants.filter((c) => c.isPc && !c.isDead && !c.hasFled && c.hp > 0);
   const pendingDeclPcs = livingPcsForDecl.filter((c) => !(c.peerId && playerDecls[c.peerId]));
   const activeTurnPcs = combatants.filter(
-    (c) => c.isPc && !c.isDead && c.hp > 0 && !c.isAsleep && !c.isParalyzed && !c.isPetrified
+    (c) => c.isPc && !c.isDead && !c.hasFled && c.hp > 0 && !c.isAsleep && !c.isParalyzed && !c.isPetrified
   );
   const pendingTurnPcs = activeTurnPcs.filter((c) => !c.hasActed);
   const readyTurnCount = activeTurnPcs.length - pendingTurnPcs.length;
@@ -4228,6 +6833,9 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
         </div>
       )}
 
+      {/* DRAMATIC BANNER (DEATH / VICTORY / TPK) */}
+      <DramaticBanner banner={dramaticBanner} onDismiss={showNextDramaticBanner} />
+
       {/* HOJA PRINCIPAL DEL ÁRBITRO */}
       <div className={`sheet ${edition === '2026' ? 'ose-book-page' : ''}`} id="main-dm-sheet">
         {edition === '2026' && (
@@ -4340,7 +6948,7 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
                 message: '¿Reiniciar combate, botín, registro y reloj maestro a Día 1 (08:00)?',
                 mode: 'confirm',
                 onConfirm: () => {
-                  setCombatants((prev) => prev.filter((c) => c.isPc));
+                  setCombatants((prev) => prev.filter((c) => c.isPc).map((c) => ({ ...c, hasFled: false, isFleeing: false, isRevealed: true })));
                   setCombatActive(false);
                   setCombatPhase('idle');
                   setGroundItems([]);
@@ -4437,6 +7045,19 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
                     Quitar Bots
                   </button>
                 </>
+              )}
+              {Object.keys(players).length > 0 && (
+                <button
+                  type="button"
+                  className="canvas-btn"
+                  style={{ padding: '4px 8px', fontSize: '0.72rem', background: '#164e29', color: '#fff', borderColor: '#00ff88' }}
+                  onClick={() => {
+                    const first = Object.keys(players)[0];
+                    if (first) setEditingSheetPeerId(first);
+                  }}
+                >
+                  Nivel / Conjuros PJ
+                </button>
               )}
             </div>
           </div>
@@ -4642,6 +7263,8 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
                       saveFailedThisRound: false,
                       autoRetreatBonus: false,
                       isFleeing: false,
+                      hasFled: false,
+                      isRevealed: true,
                       movementRemaining: c.movementTotal,
                       movementSpentThisRound: 0,
                     })));
@@ -4652,11 +7275,18 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
                     setRoundIsSimultaneous(false);
                     setPlayerDecls({});
                     setMonsterDecls({});
+                    setPendingSavePrompt(null);
+                    pendingSavePromptRef.current = null;
+                    hostRef.current?.broadcast({ type: 'SAVE_PROMPT_CANCEL', payload: {} });
                     setActiveSide(null);
                     setActiveActorId(null);
                     setSelectedTargetId(null);
                     setMoveModeActive(false);
                     setSpawnBandActive(false);
+                    setShowEncounterBand(false);
+                    setEncounterBandTargetFt(null);
+                    setEncounterBandSurprise(false);
+                    autoPlacedMobIdsRef.current.clear();
                     setMoraleTracker({});
                     addLog('[COMBATE] Lista de enemigos vaciada y combate reiniciado.', 'sys-msg');
                   },
@@ -4804,31 +7434,24 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
 
         {/* GRID TÁCTICO BATTLEMAP */}
         <div id="grid-container" style={{ display: 'block', marginBottom: '10px', height: 'auto' }}>
-          <div className="grid-toolbar flex justify-between align-center flex-wrap gap-4">
-            <div className="flex align-center gap-4">
-              <span className="bold" style={{ fontSize: '0.75rem' }}>
-                ESCALA:
-              </span>
-              <select
-                className="dm-select"
-                style={{ minHeight: '32px', fontSize: '0.8rem', padding: '2px 6px' }}
-                value={gridCal.scaleFeet}
-                onChange={(e) => setGridCal((p) => ({ ...p, scaleFeet: parseInt(e.target.value, 10) || 10 }))}
-              >
-                <option value={10}>10 pies / celda (Mazmorra OSE)</option>
-                <option value={5}>5 pies / celda (Táctico)</option>
-                <option value={30}>10 yardas / celda (Exterior)</option>
-              </select>
-            </div>
-            <div className="grid-toolbar-actions flex gap-4 align-center flex-wrap">
-              <label className="dm-unlock-checkbox" title="Protege los tokens de los PJ contra arrastres accidentales.">
-                <input type="checkbox" checked={lockPcTokens} onChange={(e) => setLockPcTokens(e.target.checked)} />
-                <span>Bloquear tokens PJ</span>
-              </label>
+          <div className="grid-toolbar">
+            <div className="grid-toolbar-row">
+              <div className="grid-tb-scale-wrap">
+                <span className="grid-tb-label">ESCALA</span>
+                <select
+                  className="grid-tb-select"
+                  value={gridCal.scaleFeet}
+                  onChange={(e) => setGridCal((p) => ({ ...p, scaleFeet: parseInt(e.target.value, 10) || 10 }))}
+                >
+                  <option value={10}>10’ / celda (Mazmorra)</option>
+                  <option value={5}>5’ / celda (Táctico)</option>
+                  <option value={30}>10 yd / celda (Exterior)</option>
+                </select>
+              </div>
               {parsedModule && parsedModule.maps.length > 0 && (
                 <select
-                  className="dm-select"
-                  style={{ minHeight: '32px', fontSize: '0.8rem', padding: '2px 6px' }}
+                  className="grid-tb-select"
+                  style={{ maxWidth: '210px' }}
                   onChange={(e) => {
                     const url = e.target.value;
                     if (!url) return;
@@ -4836,7 +7459,7 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
                     if (entry) loadModuleMapEntry(entry);
                   }}
                 >
-                  <option value="">Mapas del Módulo...</option>
+                  <option value="">Mapas del módulo...</option>
                   {parsedModule.maps.map((m, i) => (
                     <option key={i} value={m.url}>
                       {m.title}
@@ -4844,127 +7467,262 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
                   ))}
                 </select>
               )}
-              <button
-                type="button"
-                className="btn-action clickable btn-small"
-                style={{ fontSize: '0.78rem', padding: '6px 8px' }}
-                onClick={() => {
-                  if (!gridCal.url) {
-                    setDialog({ title: 'SIN MAPA CARGADO', message: 'Carga primero una imagen JPG/PNG para calibrar la cuadrícula.', mode: 'alert' });
-                    return;
-                  }
-                  setCanvasModalMode('calibrate');
-                }}
-              >
-                Calibrar Grid
-              </button>
-              <button
-                type="button"
-                className="btn-action clickable btn-small"
-                style={{ fontSize: '0.78rem', padding: '6px 8px', background: '#0056b3', color: '#fff' }}
-                onClick={() => {
-                  if (!gridCal.url) {
-                    setDialog({ title: 'SIN MAPA CARGADO', message: 'Carga primero una imagen JPG/PNG para usar el pincel/recorte.', mode: 'alert' });
-                    return;
-                  }
-                  setCanvasModalMode('brush');
-                }}
-              >
-                Pincel / Niebla
-              </button>
-              <button
-                type="button"
-                className="btn-action clickable btn-small"
-                style={{ fontSize: '0.78rem', padding: '6px 8px', background: '#c2410c', color: '#fff' }}
-                onClick={() => {
-                  if (!gridCal.url) {
-                    setDialog({ title: 'SIN MAPA CARGADO', message: 'Carga primero una imagen JPG/PNG para editar paredes y zonas intransitables.', mode: 'alert' });
-                    return;
-                  }
-                  setCanvasModalMode('walls');
-                }}
-                title="Dibujar paredes y zonas transitables o intransitables"
-              >
-                Editar Mapa
-              </button>
-              <button type="button" className="btn-action clickable btn-small" style={{ fontSize: '0.78rem', padding: '6px 8px' }} onClick={() => gridFileRef.current?.click()}>
-                Cargar JPG
-              </button>
-              <input ref={gridFileRef} type="file" accept="image/*" style={{ display: 'none' }} onChange={handleLoadGridFile} />
-              <button
-                type="button"
-                className="btn-action clickable btn-small"
-                style={{ fontSize: '0.78rem', padding: '6px 8px', background: '#555', color: '#fff' }}
-                onClick={resetGridBackground}
-              >
-                Sin mapa
-              </button>
-              <button
-                type="button"
-                className="btn-action clickable btn-small"
-                style={{ fontSize: '0.78rem', padding: '6px 8px', background: '#4a148c', color: '#fff' }}
-                onClick={() => setShowCoverModal(true)}
-              >
-                Cobertura
-              </button>
-              {gridCal.playerUrl && (
+              <div className="grid-tb-map-actions">
                 <button
                   type="button"
-                  role="switch"
-                  aria-checked={dmMapView === 'marked'}
-                  className="clickable"
-                  onClick={() => setDmMapView((v) => (v === 'marked' ? 'clean' : 'marked'))}
-                  title="Alternar vista del Árbitro entre mapa con marcas y versión limpia (los jugadores siempre ven la versión sin marcas)"
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '7px',
-                    padding: '4px 9px',
-                    borderRadius: '999px',
-                    border: `1.5px solid ${dmMapView === 'marked' ? '#991b1b' : '#164e29'}`,
-                    background: dmMapView === 'marked' ? '#fef2f2' : '#f0fdf4',
-                    color: dmMapView === 'marked' ? '#7f1d1d' : '#14532d',
-                    fontFamily: 'var(--font-heading)',
-                    fontSize: '0.76rem',
-                    fontWeight: 800,
-                    cursor: 'pointer',
-                    letterSpacing: '0.02em',
-                  }}
+                  className="grid-tb-btn"
+                  onClick={() => gridFileRef.current?.click()}
+                  title="Cargar imagen de mapa JPG o PNG desde tu dispositivo"
                 >
-                  <span
-                    aria-hidden="true"
-                    style={{
-                      position: 'relative',
-                      width: '30px',
-                      height: '16px',
-                      borderRadius: '999px',
-                      background: dmMapView === 'marked' ? '#991b1b' : '#164e29',
-                      display: 'inline-block',
-                      flexShrink: 0,
-                      transition: 'background 0.15s ease',
-                    }}
+                  Cargar mapa
+                </button>
+                <input ref={gridFileRef} type="file" accept="image/*" style={{ display: 'none' }} onChange={handleLoadGridFile} />
+                {gridCal.url && (
+                  <button
+                    type="button"
+                    className="grid-tb-btn grid-tb-btn-muted"
+                    onClick={resetGridBackground}
+                    title="Quitar la imagen de mapa y usar cuadrícula vacía"
+                  >
+                    Sin mapa
+                  </button>
+                )}
+                {gridCal.playerUrl && (
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={dmMapView === 'marked'}
+                    className="dm-map-view-switch"
+                    onClick={() => setDmMapView((v) => (v === 'marked' ? 'clean' : 'marked'))}
+                    title="Alternar vista del Árbitro entre mapa con marcas secretas del DM y versión limpia del jugador"
                   >
                     <span
-                      style={{
-                        position: 'absolute',
-                        top: '2px',
-                        left: dmMapView === 'marked' ? '16px' : '2px',
-                        width: '12px',
-                        height: '12px',
-                        borderRadius: '50%',
-                        background: '#ffffff',
-                        transition: 'left 0.15s ease',
+                      aria-hidden="true"
+                      className={`dm-switch-track ${dmMapView === 'marked' ? 'is-marked' : 'is-clean'}`}
+                    >
+                      <span className="dm-switch-thumb" />
+                    </span>
+                    <span className="dm-switch-label">
+                      {dmMapView === 'marked' ? 'Marcas DM: SÍ' : 'Marcas DM: NO'}
+                    </span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="grid-toolbar-tools-row">
+              <PadlockButton
+                locked={lockPcTokens}
+                onToggle={() => {
+                  const nextLocked = !lockPcTokens;
+                  setLockPcTokens(nextLocked);
+                  if (nextLocked && activeActorId) {
+                    const activeTok = combatants.find((c) => c.id === activeActorId);
+                    if (activeTok?.isPc) setMoveModeActive(false);
+                  }
+                }}
+              />
+
+              <ShieldButton
+                onClick={() => setShowCoverModal(true)}
+              />
+
+              <div className="grid-tb-dropdown-wrap" ref={mapToolsMenuRef}>
+                <ParchmentMapButton
+                  isOpen={showMapToolsMenu}
+                  onClick={() => setShowMapToolsMenu((v) => !v)}
+                />
+                {showMapToolsMenu && (
+                  <div className="grid-tb-dropdown-menu" role="menu">
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className={`grid-tb-menu-item${!gridCal.url ? ' is-disabled' : ''}`}
+                      onClick={() => {
+                        setShowMapToolsMenu(false);
+                        if (!gridCal.url) {
+                          setDialog({
+                            title: 'SIN MAPA CARGADO',
+                            message: 'Carga primero una imagen JPG/PNG para calibrar la cuadrícula.',
+                            mode: 'alert',
+                          });
+                          return;
+                        }
+                        setCanvasModalMode('calibrate');
                       }}
-                    />
-                  </span>
-                  <span>{dmMapView === 'marked' ? 'Marcas DM' : 'Sin marcas'}</span>
-                </button>
-              )}
+                    >
+                      <span className="grid-tb-menu-item-main">
+                        <svg className="grid-tb-menu-icon" viewBox="0 0 20 20" width="18" height="18" fill="none" aria-hidden="true">
+                          <rect x="2.5" y="2.5" width="15" height="15" rx="1.8" stroke="currentColor" strokeWidth="1.7" />
+                          <line x1="7.5" y1="2.5" x2="7.5" y2="17.5" stroke="currentColor" strokeWidth="1.4" />
+                          <line x1="12.5" y1="2.5" x2="12.5" y2="17.5" stroke="currentColor" strokeWidth="1.4" />
+                          <line x1="2.5" y1="7.5" x2="17.5" y2="7.5" stroke="currentColor" strokeWidth="1.4" />
+                          <line x1="2.5" y1="12.5" x2="17.5" y2="12.5" stroke="currentColor" strokeWidth="1.4" />
+                        </svg>
+                        <span className="grid-tb-menu-label">Calibrar Grid</span>
+                      </span>
+                      {!gridCal.url && <span className="grid-tb-menu-badge">Sin mapa</span>}
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className={`grid-tb-menu-item${!gridCal.url ? ' is-disabled' : ''}`}
+                      onClick={() => {
+                        setShowMapToolsMenu(false);
+                        if (!gridCal.url) {
+                          setDialog({
+                            title: 'SIN MAPA CARGADO',
+                            message: 'Carga primero una imagen JPG/PNG para usar el pincel y la niebla.',
+                            mode: 'alert',
+                          });
+                          return;
+                        }
+                        setCanvasModalMode('brush');
+                      }}
+                    >
+                      <span className="grid-tb-menu-item-main">
+                        <svg className="grid-tb-menu-icon" viewBox="0 0 20 20" width="18" height="18" fill="none" aria-hidden="true">
+                          <path
+                            d="M15.8 3.2C16.6 4 16.6 5.2 15.8 6L9.7 12.1L7.9 10.3L14 4.2C14.8 3.4 15.2 2.6 15.8 3.2Z"
+                            fill="currentColor"
+                            fillOpacity="0.16"
+                            stroke="currentColor"
+                            strokeWidth="1.6"
+                            strokeLinejoin="round"
+                          />
+                          <path
+                            d="M7.9 10.3C6.2 10.2 4.8 11.4 4.5 13C4.3 14 3.5 15.2 2.6 15.8C4 16.5 6 16.5 7.5 15.6C9 14.7 9.8 13.4 9.7 12.1"
+                            fill="currentColor"
+                            fillOpacity="0.24"
+                            stroke="currentColor"
+                            strokeWidth="1.6"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          />
+                        </svg>
+                        <span className="grid-tb-menu-label">Pincel / Niebla</span>
+                      </span>
+                      {!gridCal.url ? (
+                        <span className="grid-tb-menu-badge">Sin mapa</span>
+                      ) : snippet?.dataUrl ? (
+                        <span className="grid-tb-menu-badge">Recorte activo</span>
+                      ) : null}
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className={`grid-tb-menu-item${!gridCal.url ? ' is-disabled' : ''}`}
+                      onClick={() => {
+                        setShowMapToolsMenu(false);
+                        if (!gridCal.url) {
+                          setDialog({
+                            title: 'SIN MAPA CARGADO',
+                            message: 'Carga primero una imagen JPG/PNG para editar paredes y zonas intransitables.',
+                            mode: 'alert',
+                          });
+                          return;
+                        }
+                        setCanvasModalMode('walls');
+                      }}
+                    >
+                      <span className="grid-tb-menu-item-main">
+                        <svg className="grid-tb-menu-icon" viewBox="0 0 20 20" width="18" height="18" fill="none" aria-hidden="true">
+                          <path
+                            d="M2.6 13.2L13.2 2.6L17.4 6.8L6.8 17.4L2.6 13.2Z"
+                            fill="currentColor"
+                            fillOpacity="0.16"
+                            stroke="currentColor"
+                            strokeWidth="1.6"
+                            strokeLinejoin="round"
+                          />
+                          <line x1="10.8" y1="5" x2="12.6" y2="6.8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+                          <line x1="8.4" y1="7.4" x2="10.8" y2="9.8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+                          <line x1="6" y1="9.8" x2="7.8" y2="11.6" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+                        </svg>
+                        <span className="grid-tb-menu-label">Paredes y zonas</span>
+                      </span>
+                      {!gridCal.url && <span className="grid-tb-menu-badge">Sin mapa</span>}
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className={`grid-tb-menu-item${!gridCal.url ? ' is-disabled' : ''}`}
+                      onClick={() => {
+                        setShowMapToolsMenu(false);
+                        setPartySpawnFromCurrent();
+                      }}
+                    >
+                      <span className="grid-tb-menu-item-main">
+                        <svg className="grid-tb-menu-icon" viewBox="0 0 20 20" width="18" height="18" fill="none" aria-hidden="true">
+                          <path
+                            d="M10 2.5C6.9 2.5 4.4 5 4.4 8.1C4.4 12.1 10 17.5 10 17.5C10 17.5 15.6 12.1 15.6 8.1C15.6 5 13.1 2.5 10 2.5Z"
+                            fill="currentColor"
+                            fillOpacity="0.16"
+                            stroke="currentColor"
+                            strokeWidth="1.6"
+                            strokeLinejoin="round"
+                          />
+                          <circle cx="10" cy="8.1" r="2.2" fill="currentColor" />
+                        </svg>
+                        <span className="grid-tb-menu-label">Fijar inicio del grupo</span>
+                      </span>
+                      {gridCal.partySpawn && <span className="grid-tb-menu-badge">OK</span>}
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className={`grid-tb-menu-item${!gridCal.url ? ' is-disabled' : ''}`}
+                      onClick={() => {
+                        setShowMapToolsMenu(false);
+                        movePartyToMapSpawn();
+                      }}
+                    >
+                      <span className="grid-tb-menu-item-main">
+                        <svg className="grid-tb-menu-icon" viewBox="0 0 20 20" width="18" height="18" fill="none" aria-hidden="true">
+                          <circle cx="7" cy="7" r="2.6" stroke="currentColor" strokeWidth="1.6" />
+                          <path d="M2.8 16.5C3.4 13.4 5 12 7 12C9 12 10.6 13.4 11.2 16.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+                          <path d="M12.5 7.5H17.2M17.2 7.5L14.8 5.1M17.2 7.5L14.8 9.9" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+                        </svg>
+                        <span className="grid-tb-menu-label">Traer grupo al inicio</span>
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className={`grid-tb-menu-item${!gridCal.url ? ' is-disabled' : ''}`}
+                      onClick={() => {
+                        setShowMapToolsMenu(false);
+                        saveSceneStagedTokens();
+                      }}
+                    >
+                      <span className="grid-tb-menu-item-main">
+                        <svg className="grid-tb-menu-icon" viewBox="0 0 20 20" width="18" height="18" fill="none" aria-hidden="true">
+                          <path
+                            d="M4.2 3.2H12.8L16 6.4V16.8H4.2V3.2Z"
+                            fill="currentColor"
+                            fillOpacity="0.16"
+                            stroke="currentColor"
+                            strokeWidth="1.6"
+                            strokeLinejoin="round"
+                          />
+                          <rect x="6.8" y="3.2" width="5.2" height="4" stroke="currentColor" strokeWidth="1.4" />
+                          <rect x="6.8" y="10.8" width="6.4" height="6" stroke="currentColor" strokeWidth="1.4" />
+                        </svg>
+                        <span className="grid-tb-menu-label">Guardar escena (PNJ/enem.)</span>
+                      </span>
+                      {Array.isArray(gridCal.stagedTokens) && gridCal.stagedTokens.length > 0 && (
+                        <span className="grid-tb-menu-badge">{gridCal.stagedTokens.length}</span>
+                      )}
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
           </div>
 
           <BattlemapCanvas
             role="dm"
+            combatActive={combatActive}
             calibration={gridCal}
             combatants={combatants}
             groundItems={groundItems}
@@ -4974,8 +7732,25 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
             canMove={moveModeActive}
             moveModeActive={moveModeActive}
             spawnBandActive={spawnBandActive}
-            snippet={snippet}
+            clearSelectionSignal={clearMapSelectionSignal}
+            onSelectionChange={setSelectedMapTokenIds}
+            encounterBand={{
+              enabled: !combatActive && showEncounterBand && combatants.some((c) => !c.isPc && !c.isRevealed && !c.isDead),
+              environment: stagingEnvironment,
+              targetDistFt: encounterBandTargetFt,
+              hasSurprise: encounterBandSurprise,
+            }}
+            snippet={null}
             dmMapView={dmMapView}
+            hidePlayerTargets={Boolean(
+              combatActive &&
+                (showMonsterDeclModal ||
+                  combatPhase === 'declaration' ||
+                  (!roundIsSimultaneous &&
+                    (combatPhase === 'side1_input' || combatPhase === 'side2_input') &&
+                    activeSide === 'monsters'))
+            )}
+            aoePreview={activeAoePreview}
             onSelectToken={(id) => {
               const clicked = combatants.find((c) => c.id === id);
               if (!clicked) return;
@@ -4983,6 +7758,31 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
               if (activeActorId) {
                 const actor = combatants.find((c) => c.id === activeActorId);
                 if (actor && !actor.isPc && clicked.isPc && !clicked.isDead) {
+                  const mDecl = monsterDecls[actor.id];
+                  const isSpellMode = mDecl?.type === 'spell' || actor.plannedAction?.type === 'spell';
+                  if (isSpellMode) {
+                    const spName = actor.plannedAction?.spellName || mDecl?.spellName || 'Conjuro';
+                    setCombatants((prev) =>
+                      prev.map((c) =>
+                        c.id === actor.id
+                          ? {
+                              ...c,
+                              plannedAction: {
+                                type: 'spell',
+                                spellName: spName,
+                                effectKind: actor.plannedAction?.effectKind || inferSpellEffectKind(spName),
+                                targetId: clicked.id,
+                                targetName: clicked.name,
+                                targetLockedAt: Date.now(),
+                              },
+                            }
+                          : c
+                      )
+                    );
+                    setSelectedTargetId(clicked.id);
+                    addLog(`[OBJETIVO CONJURO] ${actor.name} apunta «${spName}» hacia ${clicked.name}.`, 'sys-msg');
+                    return;
+                  }
                   const atk = actor.attacks[actor.selectedAttackIdx] || actor.attacks[0];
                   setCombatants((prev) =>
                     prev.map((c) =>
@@ -5020,23 +7820,27 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
               setCombatants((prev) => {
                 const mover = prev.find((c) => c.id === id);
                 if (!mover) return prev;
-                const fromKey = getCellCoords(mover.x, mover.y, gridCal).key;
-                const toKey = getCellCoords(nx, ny, gridCal).key;
+                if (lockPcTokens && mover.isPc) return prev;
+                const fromKey = getTokenFootprintKey(mover.x, mover.y, mover.gridSize, gridCal);
+                const toKey = getTokenFootprintKey(nx, ny, mover.gridSize, gridCal);
                 if (fromKey === toKey) return prev;
-                const blocker = !mover.isDead && mover.hp > 0 ? isCellOccupiedByLiving(prev, mover.id, nx, ny, gridCal) : null;
+                autoPlacedMobIdsRef.current.delete(id);
+                const blocker = !mover.isDead && mover.hp > 0 ? isCellOccupiedByLiving(prev, mover.id, nx, ny, gridCal, mover.gridSize) : null;
                 if (blocker) {
-                  addLog(`[CASILLA OCUPADA] ${mover.name} no puede ocupar la misma casilla que ${blocker.name}.`, 'alert-msg');
+                  addLog(`[CASILLA OCUPADA] ${mover.name} no puede solaparse con ${blocker.name}.`, 'alert-msg');
                   return prev;
                 }
-                if (!mover.isDead && isMoveBlockedByMap(mover.x, mover.y, nx, ny, gridCal)) {
+                // Si los tokens están bloqueados, respetar paredes para evitar desplazamientos accidentales
+                if (lockPcTokens && !mover.isDead && isFootprintMoveBlockedByMap(mover.x, mover.y, nx, ny, mover.gridSize, gridCal)) {
                   addLog(`[OBSTÁCULO] ${mover.name} no puede atravesar una pared o zona intransitable.`, 'alert-msg');
                   return prev;
                 }
-                if (inActiveTurn && !mover.isDead) {
+                // Si los tokens están bloqueados y en turno de combate, respetar el límite de movimiento por asalto
+                if (lockPcTokens && inActiveTurn && !mover.isDead) {
                   const startX = typeof mover.roundStartX === 'number' ? mover.roundStartX : mover.x;
                   const startY = typeof mover.roundStartY === 'number' ? mover.roundStartY : mover.y;
                   const allowedMov = Math.max(0, mover.movementRemaining + mover.movementSpentThisRound);
-                  const distFromStart = getChebyshevFeet({ x: startX, y: startY }, { x: nx, y: ny }, gridCal);
+                  const distFromStart = getMoveChebyshevFeet({ x: startX, y: startY }, { x: nx, y: ny }, gridCal);
                   if (distFromStart > allowedMov + 1) {
                     addLog(
                       `[MOVIMIENTO EXCEDIDO] ${mover.name} intentó colocarse a ${distFromStart}’ de su posición inicial (máx ${allowedMov}’).`,
@@ -5057,6 +7861,7 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
                         }
                   );
                 }
+                // Con tokens desbloqueados (!lockPcTokens): colocación y movimiento 100% libres, sin restricciones de movimiento
                 return prev.map((c) =>
                   c.id !== id
                     ? c
@@ -5075,11 +7880,20 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
             }}
             onMoveTokensBatch={(moves) => {
               if (!moves.length) return;
-              const moveMap = new Map(moves.map((m) => [m.id, m]));
+              const filteredMoves = lockPcTokens
+                ? moves.filter((m) => {
+                    const tok = combatants.find((c) => c.id === m.id);
+                    return tok ? !tok.isPc : false;
+                  })
+                : moves;
+              if (!filteredMoves.length) return;
+              const moveMap = new Map(filteredMoves.map((m) => [m.id, m]));
               setCombatants((prev) =>
                 prev.map((c) => {
+                  if (lockPcTokens && c.isPc) return c;
                   const nextPos = moveMap.get(c.id);
                   if (!nextPos) return c;
+                  autoPlacedMobIdsRef.current.delete(c.id);
                   return {
                     ...c,
                     x: nextPos.x,
@@ -5092,7 +7906,13 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
                   };
                 })
               );
-              addLog(`[GRUPO MOVIDO] ${moves.length} tokens reubicados en formación por el Árbitro.`, 'sys-msg');
+              addLog(`[GRUPO MOVIDO] ${filteredMoves.length} tokens reubicados en formación por el Árbitro.`, 'sys-msg');
+            }}
+            onTokenContextMenu={(id) => {
+              const tok = combatantsRef.current.find((c) => c.id === id);
+              if (tok && !tok.isPc) {
+                setTokenImagePickerId(id);
+              }
             }}
           />
         </div>
@@ -5150,9 +7970,25 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
         {/* LISTA DE COMBATIENTES (los PJ vivos aparecen en sus fichas arriba; los abatidos también se listan aquí) */}
         <div id="combat-active-list" className="flex-col gap-4 mb-10">
           {(() => {
-            const visibleList = combatants.filter(
-              (c) => !c.isPc || !(c.peerId && players[c.peerId]) || c.isDead || c.hp <= 0 || Boolean(c.isAtDeathsDoor)
-            );
+            const selectedSet = new Set(selectedMapTokenIds);
+            const filtered = combatants.filter((c) => {
+              if (!c.isPc) {
+                if ((c.isDead && c.isFleeing) || c.hasFled) return false;
+                return combatActive ? Boolean(c.isRevealed) || selectedSet.has(c.id) : true;
+              }
+              return !(c.peerId && players[c.peerId]) || c.isDead || c.hp <= 0 || Boolean(c.isAtDeathsDoor);
+            });
+            const getSortRank = (c: Combatant): number => {
+              if (selectedSet.has(c.id)) return 0;
+              if (activeActorId === c.id) return 1;
+              if (!c.isDead && c.hp > 0 && (c.isPc || Boolean(c.isRevealed))) return 2;
+              if (!c.isDead && c.hp > 0) return 3;
+              return 4;
+            };
+            const visibleList = filtered
+              .map((c, idx) => ({ c, idx, rank: getSortRank(c) }))
+              .sort((a, b) => a.rank - b.rank || a.idx - b.idx)
+              .map((item) => item.c);
             if (visibleList.length === 0) {
               return (
                 <div className="text-center italic text-muted" style={{ padding: '12px', border: '1px dashed #ccc' }}>
@@ -5162,13 +7998,30 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
             }
             return visibleList.map((c) => {
               const isSelected = activeActorId === c.id;
+              const isMapSelected = selectedSet.has(c.id);
+              const isActiveEnemy = !c.isPc && Boolean(c.isRevealed) && !c.isDead && c.hp > 0;
               const acDisp = settings.acSystem === 'asc' ? c.ac : 19 - c.ac;
               const coverTag = c.coverLevel !== 'none' ? ` · Cob:${c.coverLevel}` : '';
+              const itemStyle: React.CSSProperties | undefined = isMapSelected
+                ? {
+                    border: '2px solid #0284c7',
+                    background: 'linear-gradient(180deg, #e0f2fe 0%, #f0f9ff 100%)',
+                    boxShadow: '0 0 0 2px rgba(56, 189, 248, 0.35), 0 4px 12px rgba(2, 132, 199, 0.18)',
+                  }
+                : c.isDead || c.hp <= 0
+                  ? { borderColor: '#b71c1c', background: '#fff5f5' }
+                  : isActiveEnemy
+                    ? {
+                        border: '2px solid #15803d',
+                        background: '#f0fdf4',
+                        boxShadow: '0 2px 6px rgba(21, 128, 61, 0.12)',
+                      }
+                    : undefined;
               return (
-                <div key={c.id} className="combat-item" style={c.isDead || c.hp <= 0 ? { borderColor: '#b71c1c', background: '#fff5f5' } : undefined}>
+                <div key={c.id} className="combat-item" style={itemStyle}>
                   <div className={`combat-row ${isSelected ? 'combat-row-selected' : ''}`}>
                     <div className="combat-row-header">
-                      <div className="flex align-center gap-4">
+                      <div className="flex align-center gap-4" style={{ flexWrap: 'wrap', minWidth: 0, flex: '1 1 200px', maxWidth: '100%' }}>
                         {!c.isPc && (
                           <div className="combat-row-leader-checkbox" title="Marcar como Líder de grupo (moral al morir)">
                             <span className="leader-label">LÍDER</span>
@@ -5181,22 +8034,103 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
                             />
                           </div>
                         )}
+                        {!c.isPc && (
+                          <button
+                            type="button"
+                            onClick={() => setTokenImagePickerId(c.id)}
+                            title="Elegir o cambiar imagen del token (también clic derecho o mantener pulsado sobre el token en el mapa)"
+                            style={{
+                              width: '30px',
+                              height: '30px',
+                              borderRadius: '50%',
+                              border: isMapSelected ? '2px solid #0284c7' : '1.5px solid #141414',
+                              background: c.portraitUrl ? '#ffffff' : '#b71c1c',
+                              color: '#ffffff',
+                              padding: 0,
+                              overflow: 'hidden',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              fontSize: '0.62rem',
+                              fontWeight: 800,
+                              fontFamily: 'var(--font-heading)',
+                              flexShrink: 0,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            {c.portraitUrl ? (
+                              <img
+                                src={c.portraitUrl}
+                                alt={c.name}
+                                style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block', filter: 'grayscale(100%) contrast(1.06)' }}
+                              />
+                            ) : (
+                              c.name.slice(0, 3).toUpperCase()
+                            )}
+                          </button>
+                        )}
                         <span
                           className="combat-row-name"
-                          style={{ cursor: 'pointer', color: c.isDead || c.hp <= 0 ? '#b71c1c' : c.isPc ? '#0056b3' : '#b71c1c', textDecoration: c.isDead ? 'line-through' : 'none' }}
+                          style={{
+                            cursor: 'pointer',
+                            color: c.isDead || c.hp <= 0 ? '#b71c1c' : c.isPc ? '#0056b3' : '#b71c1c',
+                            textDecoration: c.isDead ? 'line-through' : 'none',
+                            whiteSpace: 'normal',
+                            overflowWrap: 'anywhere',
+                            lineHeight: 1.2,
+                            flex: '1 1 130px',
+                            minWidth: 0,
+                          }}
                           onClick={() => {
                             setActiveActorId(isSelected ? null : c.id);
                             setMoveModeActive(false);
                           }}
                         >
-                          {c.isDead || c.hp <= 0 ? '† ' : ''}{c.name}{c.isAtDeathsDoor ? ' [MORIBUNDO]' : c.isDead ? ' [ABATIDO]' : ''}{c.isFleeing ? ' [HUYE]' : ''}{c.isAsleep ? ' [DORM.]' : ''}{c.isParalyzed ? ' [PARAL.]' : ''}
+                          {(c.isDead || c.hp <= 0) && (
+                            <svg
+                              viewBox="0 0 24 24"
+                              width="14"
+                              height="14"
+                              className="skull-icon-inline"
+                              style={{ marginRight: '4px' }}
+                              aria-label="Abatido"
+                            >
+                              <path
+                                fill="#09090b"
+                                d="M12 2C7.58 2 4 5.42 4 9.65c0 2.72 1.46 5.1 3.68 6.46V19a1 1 0 0 0 1 1h1.1v-2.1h1.22V20h2v-2.1h1.22V20h1.1a1 1 0 0 0 1-1v-2.89C18.54 14.75 20 12.37 20 9.65 20 5.42 16.42 2 12 2Zm-3.15 9.6a1.75 1.75 0 1 1 0-3.5 1.75 1.75 0 0 1 0 3.5Zm3.15 3.1-.95-1.9h1.9l-.95 1.9Zm3.15-3.1a1.75 1.75 0 1 1 0-3.5 1.75 1.75 0 0 1 0 3.5Z"
+                              />
+                            </svg>
+                          )}
+                          {c.name}{!c.isPc && !c.isRevealed ? ' [OCULTO]' : ''}{c.isStabilized ? ' [ESTAB.]' : c.isAtDeathsDoor ? ' [MORIBUNDO]' : c.isDead ? ' [ABATIDO]' : ''}{c.isFleeing ? ' [HUYE]' : ''}{c.isAsleep ? ' [DORM.]' : ''}{c.isParalyzed ? ' [PARAL.]' : ''}
                         </span>
+                        {isMapSelected && (
+                          <span
+                            className="combat-row-badge"
+                            style={{ background: '#0284c7', color: '#fff', fontSize: '0.7rem', padding: '2px 6px' }}
+                          >
+                            SELECCIONADO
+                          </span>
+                        )}
+                        {!isMapSelected && isActiveEnemy && (
+                          <span
+                            className="combat-row-badge"
+                            style={{ background: '#15803d', color: '#fff', fontSize: '0.7rem', padding: '2px 6px' }}
+                          >
+                            ACTIVO
+                          </span>
+                        )}
                       </div>
 
                       <div className="combat-row-header-right">
                         <span className="combat-row-badge">CA {acDisp}{coverTag}</span>
                         <span className="combat-row-badge" style={{ background: '#444' }}>
-                          MV {c.movementRemaining}/{c.movementTotal}’
+                          MV {c.movementRemaining}/
+                          {c.plannedAction?.type === 'flee' || c.isFleeing
+                            ? getCombatantExplorationSpeed(c)
+                            : c.plannedAction?.type === 'retreat'
+                              ? Math.floor(c.movementTotal / 2)
+                              : c.movementTotal}
+                          ’
                         </span>
                         {!c.isPc && (
                           <span className="combat-row-badge" style={{ background: '#333' }}>
@@ -5236,8 +8170,16 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
                         <button
                           type="button"
                           className="combat-row-btn"
-                          style={{ background: isSelected && moveModeActive ? '#0056b3' : '#fff', color: isSelected && moveModeActive ? '#fff' : '#000' }}
+                          disabled={c.isPc && lockPcTokens}
+                          title={c.isPc && lockPcTokens ? 'Tokens de jugadores bloqueados: desmarca el candado de "Bloquear tokens de jugadores" para mover este personaje.' : 'Mover ficha en el mapa'}
+                          style={{
+                            background: isSelected && moveModeActive && !(c.isPc && lockPcTokens) ? '#0056b3' : '#fff',
+                            color: isSelected && moveModeActive && !(c.isPc && lockPcTokens) ? '#fff' : '#000',
+                            opacity: c.isPc && lockPcTokens ? 0.45 : 1,
+                            cursor: c.isPc && lockPcTokens ? 'not-allowed' : 'pointer',
+                          }}
                           onClick={() => {
+                            if (c.isPc && lockPcTokens) return;
                             setActiveActorId(c.id);
                             setMoveModeActive((m) => (activeActorId === c.id ? !m : true));
                           }}
@@ -5276,51 +8218,99 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
                       </div>
                     </div>
 
-                    {!c.isPc && c.attacks.length > 0 && !c.isDead && (
-                      <div className="flex align-center justify-between gap-4 border-top pt-2" style={{ fontSize: '0.75rem' }}>
-                        <select
-                          className="dm-select flex-1"
-                          style={{ minHeight: '24px', fontSize: '0.75rem', padding: '1px 4px' }}
-                          value={c.selectedAttackIdx}
-                          onChange={(e) => {
-                            const idx = parseInt(e.target.value, 10) || 0;
-                            setCombatants((prev) =>
-                              prev.map((x) => {
-                                if (x.id !== c.id) return x;
-                                const nextAtk = x.attacks[idx] || x.attacks[0];
-                                const syncedAction =
-                                  x.plannedAction && x.plannedAction.targetId && (x.plannedAction.type === 'melee' || x.plannedAction.type === 'missile') && nextAtk
-                                    ? {
-                                        ...x.plannedAction,
-                                        type: (nextAtk.isMissile ? 'missile' : 'melee') as PlannedAction['type'],
-                                        weaponName: nextAtk.name,
-                                        dmgFormula: nextAtk.dmg,
-                                        count: nextAtk.count || 1,
-                                        ba: x.thac0Bonus + (nextAtk.bonus || 0),
-                                        isSlowWeapon: isSlowWeapon(nextAtk.name),
-                                        reqAmmo: nextAtk.reqAmmo || null,
-                                        thrownKey: nextAtk.thrownKey || null,
-                                        fromLoot: Boolean(nextAtk.fromLoot),
-                                      }
-                                    : x.plannedAction;
-                                return { ...x, selectedAttackIdx: idx, plannedAction: syncedAction };
-                              })
-                            );
-                          }}
-                        >
-                          {c.attacks.map((atk, idx) => {
-                            const ammoCnt = atk.reqAmmo ? countMonsterAmmo(c.lootItems, atk.reqAmmo) : null;
-                            const ammoTag =
-                              ammoCnt !== null && (atk.fromLoot || ammoCnt > 0) ? ` [${ammoCnt} mun.]` : '';
-                            return (
-                              <option key={idx} value={idx}>
-                                {atk.name}{ammoTag}
-                              </option>
-                            );
-                          })}
-                        </select>
-                      </div>
-                    )}
+                    {!c.isPc && c.attacks.length > 0 && !c.isDead && (() => {
+                      const curAtk = c.attacks[c.selectedAttackIdx] || c.attacks[0];
+                      const mNotes = c.fullStats && 'notas' in c.fullStats && Array.isArray(c.fullStats.notas) ? c.fullStats.notas : [];
+                      const mHd = Math.max(1, parseInt((c.fullStats as BestiaryMonster | undefined)?.dg || '3', 10) || 3);
+                      const curAtkSpec = curAtk ? classifyMonsterAttackSpec(c.name, curAtk.name, mNotes, mHd) : null;
+                      return (
+                        <div className="flex align-center justify-between gap-4 border-top pt-2" style={{ fontSize: '0.75rem' }}>
+                          <select
+                            className="dm-select flex-1"
+                            style={{ minHeight: '24px', fontSize: '0.75rem', padding: '1px 4px' }}
+                            value={c.selectedAttackIdx}
+                            onChange={(e) => {
+                              const idx = parseInt(e.target.value, 10) || 0;
+                              setCombatants((prev) =>
+                                prev.map((x) => {
+                                  if (x.id !== c.id) return x;
+                                  const nextAtk = x.attacks[idx] || x.attacks[0];
+                                  const syncedAction =
+                                    x.plannedAction && x.plannedAction.targetId && (x.plannedAction.type === 'melee' || x.plannedAction.type === 'missile') && nextAtk
+                                      ? {
+                                          ...x.plannedAction,
+                                          type: (nextAtk.isMissile ? 'missile' : 'melee') as PlannedAction['type'],
+                                          weaponName: nextAtk.name,
+                                          dmgFormula: nextAtk.dmg,
+                                          count: nextAtk.count || 1,
+                                          ba: x.thac0Bonus + (nextAtk.bonus || 0),
+                                          isSlowWeapon: isSlowWeapon(nextAtk.name),
+                                          reqAmmo: nextAtk.reqAmmo || null,
+                                          thrownKey: nextAtk.thrownKey || null,
+                                          fromLoot: Boolean(nextAtk.fromLoot),
+                                        }
+                                      : x.plannedAction;
+                                  return { ...x, selectedAttackIdx: idx, plannedAction: syncedAction };
+                                })
+                              );
+                            }}
+                          >
+                            {c.attacks.map((atk, idx) => {
+                              const ammoCnt = atk.reqAmmo ? countMonsterAmmo(c.lootItems, atk.reqAmmo) : null;
+                              const ammoTag =
+                                ammoCnt !== null && (atk.fromLoot || ammoCnt > 0) ? ` [${ammoCnt} mun.]` : '';
+                              return (
+                                <option key={idx} value={idx}>
+                                  {atk.name}{ammoTag}
+                                </option>
+                              );
+                            })}
+                          </select>
+                          {curAtkSpec?.aoe && (
+                            <button
+                              type="button"
+                              className="combat-row-btn"
+                              style={{
+                                background: c.plannedAction ? '#991b1b' : '#fef2f2',
+                                color: c.plannedAction ? '#fff' : '#991b1b',
+                                borderColor: '#991b1b',
+                                whiteSpace: 'nowrap',
+                              }}
+                              title={curAtkSpec.summary}
+                              onClick={() => {
+                                setActiveActorId(c.id);
+                                const nearestPc = combatants
+                                  .filter((t) => (t.isPc || t.isNpcAlly) && !t.isDead && t.hp > 0)
+                                  .sort((a, b) => getChebyshevFeet(c, a, gridCal) - getChebyshevFeet(c, b, gridCal))[0];
+                                if (curAtkSpec.aoe?.centeredOnCaster || !c.plannedAction) {
+                                  setCombatants((prev) =>
+                                    prev.map((x) =>
+                                      x.id === c.id
+                                        ? {
+                                            ...x,
+                                            plannedAction: {
+                                              type: curAtk.isMissile ? 'missile' : 'melee',
+                                              weaponName: curAtk.name,
+                                              targetId: nearestPc?.id || null,
+                                              targetName: nearestPc?.name || 'Área',
+                                              targetLockedAt: Date.now(),
+                                              dmgFormula: curAtk.dmg,
+                                              count: curAtk.count || 1,
+                                              ba: x.thac0Bonus + (curAtk.bonus || 0),
+                                            },
+                                          }
+                                        : x
+                                    )
+                                  );
+                                }
+                              }}
+                            >
+                              Área · {curAtkSpec.saveType}
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </div>
                 </div>
               );
@@ -5369,15 +8359,23 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
           </div>
         </div>
 
-        <div className="flex align-center gap-5 mb-5 border padding-4 bg-light">
+        <div className="flex align-center gap-5 mb-5 border padding-4 bg-light flex-wrap">
           <span className="bold" style={{ fontSize: '0.75rem', fontFamily: 'var(--font-heading)', flexShrink: 0 }}>
             LISTA ACTIVA:
           </span>
           <select
             className="dm-select flex-1"
-            style={{ minHeight: '28px', fontSize: '0.85rem', padding: '1px 4px' }}
+            style={{ minHeight: '28px', minWidth: '160px', fontSize: '0.85rem', padding: '1px 4px' }}
             value={activeFavList}
-            onChange={(e) => setActiveFavList(e.target.value)}
+            onChange={(e) => {
+              const nextVal = e.target.value;
+              setActiveFavList(nextVal);
+              if (nextVal === 'all') {
+                setUseActiveListOnly(false);
+              } else {
+                setUseActiveListOnly(true);
+              }
+            }}
           >
             {Object.entries(favoriteLists).map(([k, v]) => (
               <option key={k} value={k}>
@@ -5385,46 +8383,133 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
               </option>
             ))}
           </select>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={showActiveListOnlyEffective}
+            className="clickable"
+            onClick={() => {
+              if (!showActiveListOnlyEffective) {
+                if (activeFavList === 'all' || !favoriteLists[activeFavList]) {
+                  const fallbackKey = Object.keys(favoriteLists).find((k) => k !== 'all');
+                  if (fallbackKey) {
+                    setActiveFavList(fallbackKey);
+                    setUseActiveListOnly(true);
+                  }
+                } else {
+                  setUseActiveListOnly(true);
+                }
+              } else {
+                setUseActiveListOnly(false);
+              }
+            }}
+            title="ON: muestra solo los enemigos de la lista activa ocultando las categorías. OFF: muestra todas las categorías del bestiario."
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '7px',
+              padding: '4px 9px',
+              borderRadius: '999px',
+              border: `1.5px solid ${showActiveListOnlyEffective ? '#164e29' : '#666'}`,
+              background: showActiveListOnlyEffective ? '#f0fdf4' : '#f4f4f5',
+              color: showActiveListOnlyEffective ? '#14532d' : '#333',
+              fontFamily: 'var(--font-heading)',
+              fontSize: '0.76rem',
+              fontWeight: 800,
+              cursor: 'pointer',
+              flexShrink: 0,
+            }}
+          >
+            <span>Lista: {showActiveListOnlyEffective ? 'ON' : 'OFF'}</span>
+            <span
+              aria-hidden="true"
+              style={{
+                position: 'relative',
+                width: '30px',
+                height: '16px',
+                borderRadius: '999px',
+                background: showActiveListOnlyEffective ? '#164e29' : '#888',
+                display: 'inline-block',
+                flexShrink: 0,
+                transition: 'background 0.15s ease',
+              }}
+            >
+              <span
+                style={{
+                  position: 'absolute',
+                  top: '2px',
+                  left: showActiveListOnlyEffective ? '16px' : '2px',
+                  width: '12px',
+                  height: '12px',
+                  borderRadius: '50%',
+                  background: '#fff',
+                  transition: 'left 0.15s ease',
+                }}
+              />
+            </span>
+          </button>
         </div>
 
         <input
           type="text"
           value={bestiarySearch}
           onChange={(e) => setBestiarySearch(e.target.value)}
-          placeholder="Buscar criatura por nombre..."
+          placeholder={showActiveListOnlyEffective ? 'Buscar en la lista activa...' : 'Buscar criatura por nombre...'}
           className="notes-area border mb-5"
           style={{ padding: '6px', fontFamily: 'var(--font-heading)', fontSize: '0.95rem' }}
         />
 
-        <div id="bestiary-categories-accordion" className="flex-col gap-5 mb-10">
-          {CATEGORIES.map((cat) => {
-            const q = stripAccents(bestiarySearch);
-            const catMons = activeFavPool.filter(
-              (m) => matchBestiaryCategory(m.nombre, cat.key) && (!q || stripAccents(m.nombre).includes(q))
-            );
-            if (catMons.length === 0 && q) return null;
-            const isOpen = Boolean(q || openCategories[cat.id]);
-            return (
-              <div key={cat.id} className="bestiary-category-block">
-                <div
-                  className="bestiary-category-header"
-                  onClick={() => setOpenCategories((p) => ({ ...p, [cat.id]: !p[cat.id] }))}
-                >
-                  <h3 style={{ fontSize: '0.95rem', margin: 0 }}>
-                    {cat.label} ({catMons.length})
-                  </h3>
-                  <span style={{ fontSize: '0.75rem', fontFamily: 'var(--font-heading)' }}>{isOpen ? 'Plegar' : 'Desplegar'}</span>
-                </div>
-                {isOpen && (
+        {showActiveListOnlyEffective ? (
+          <div id="bestiary-active-list-panel" className="bestiary-category-block mb-10">
+            {(() => {
+              const q = stripAccents(bestiarySearch);
+              const listMons = activeFavPool.filter((m) => !q || stripAccents(m.nombre).includes(q));
+              const currentListName = favoriteLists[activeFavList]?.name || 'Lista activa';
+              return (
+                <>
+                  <div className="bestiary-category-header" style={{ cursor: 'default' }}>
+                    <h3 style={{ fontSize: '0.95rem', margin: 0 }}>
+                      {currentListName} ({listMons.length})
+                    </h3>
+                    <span style={{ fontSize: '0.72rem', fontFamily: 'var(--font-heading)', opacity: 0.85 }}>
+                      Solo lista activa
+                    </span>
+                  </div>
                   <div className="flex-col gap-2 mt-4">
-                    {catMons.length === 0 ? (
-                      <div className="italic text-muted" style={{ fontSize: '0.8rem', padding: '4px' }}>
-                        Sin criaturas en esta categoría.
+                    {listMons.length === 0 ? (
+                      <div className="italic text-muted" style={{ fontSize: '0.82rem', padding: '6px' }}>
+                        {q
+                          ? 'No hay coincidencias en la lista activa.'
+                          : 'Esta lista está vacía. Desactiva el interruptor «Lista: OFF» para añadir criaturas desde el bestiario.'}
                       </div>
                     ) : (
-                      catMons.map((m) => (
+                      listMons.map((m) => {
+                        const tokUrl = resolveMonsterPortraitUrl(m.nombre, m.portraitUrl, customMonsterTokens);
+                        return (
                         <div key={m.nombre} className="monster-entry-row">
+                          {tokUrl && (
+                            <img
+                              src={tokUrl}
+                              alt={m.nombre}
+                              loading="lazy"
+                              style={{
+                                width: '26px',
+                                height: '26px',
+                                borderRadius: '50%',
+                                objectFit: 'cover',
+                                border: '1px solid #475569',
+                                background: '#ffffff',
+                                flexShrink: 0,
+                                filter: 'grayscale(100%) contrast(1.06)',
+                              }}
+                            />
+                          )}
                           <span style={{ fontWeight: 'bold', fontSize: '0.9rem', flex: 1 }}>{m.nombre}</span>
+                          {(m.gridSize || 1) > 1 && (
+                            <span className="trait-badge" style={{ fontSize: '0.68rem', background: '#1e3a8a', color: '#fff' }}>
+                              {m.gridSize}×{m.gridSize}
+                            </span>
+                          )}
                           <span className="trait-badge" style={{ fontSize: '0.7rem' }}>
                             CA {m.ca}
                           </span>
@@ -5437,15 +8522,113 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
                           <button type="button" className="btn-action clickable btn-small" onClick={() => addBestiaryMonsterToCombat(m)}>
                             + Añadir
                           </button>
+                          <button
+                            type="button"
+                            className="btn-action clickable btn-small"
+                            title="Quitar de esta lista"
+                            style={{ background: '#7f1d1d', color: '#fff', padding: '2px 6px' }}
+                            onClick={() => {
+                              setFavoriteLists((prev) => {
+                                const list = prev[activeFavList];
+                                if (!list) return prev;
+                                return {
+                                  ...prev,
+                                  [activeFavList]: {
+                                    ...list,
+                                    monsters: list.monsters.filter((n) => n !== m.nombre),
+                                  },
+                                };
+                              });
+                            }}
+                          >
+                            ✕
+                          </button>
                         </div>
-                      ))
+                        );
+                      })
                     )}
                   </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
+                </>
+              );
+            })()}
+          </div>
+        ) : (
+          <div id="bestiary-categories-accordion" className="flex-col gap-5 mb-10">
+            {CATEGORIES.map((cat) => {
+              const q = stripAccents(bestiarySearch);
+              const catMons = activeFavPool.filter(
+                (m) => matchBestiaryCategory(m.nombre, cat.key) && (!q || stripAccents(m.nombre).includes(q))
+              );
+              if (catMons.length === 0 && q) return null;
+              const isOpen = Boolean(q || openCategories[cat.id]);
+              return (
+                <div key={cat.id} className="bestiary-category-block">
+                  <div
+                    className="bestiary-category-header"
+                    onClick={() => setOpenCategories((p) => ({ ...p, [cat.id]: !p[cat.id] }))}
+                  >
+                    <h3 style={{ fontSize: '0.95rem', margin: 0 }}>
+                      {cat.label} ({catMons.length})
+                    </h3>
+                    <span style={{ fontSize: '0.75rem', fontFamily: 'var(--font-heading)' }}>{isOpen ? 'Plegar' : 'Desplegar'}</span>
+                  </div>
+                  {isOpen && (
+                    <div className="flex-col gap-2 mt-4">
+                      {catMons.length === 0 ? (
+                        <div className="italic text-muted" style={{ fontSize: '0.8rem', padding: '4px' }}>
+                          Sin criaturas en esta categoría.
+                        </div>
+                      ) : (
+                        catMons.map((m) => {
+                          const tokUrl = resolveMonsterPortraitUrl(m.nombre, m.portraitUrl, customMonsterTokens);
+                          return (
+                          <div key={m.nombre} className="monster-entry-row">
+                            {tokUrl && (
+                              <img
+                                src={tokUrl}
+                                alt={m.nombre}
+                                loading="lazy"
+                                style={{
+                                  width: '26px',
+                                  height: '26px',
+                                  borderRadius: '50%',
+                                  objectFit: 'cover',
+                                  border: '1px solid #475569',
+                                  background: '#ffffff',
+                                  flexShrink: 0,
+                                  filter: 'grayscale(100%) contrast(1.06)',
+                                }}
+                              />
+                            )}
+                            <span style={{ fontWeight: 'bold', fontSize: '0.9rem', flex: 1 }}>{m.nombre}</span>
+                            {(m.gridSize || 1) > 1 && (
+                              <span className="trait-badge" style={{ fontSize: '0.68rem', background: '#1e3a8a', color: '#fff' }}>
+                                {m.gridSize}×{m.gridSize}
+                              </span>
+                            )}
+                            <span className="trait-badge" style={{ fontSize: '0.7rem' }}>
+                              CA {m.ca}
+                            </span>
+                            <span className="trait-badge" style={{ fontSize: '0.7rem', background: '#444' }}>
+                              {m.dg}
+                            </span>
+                            <button type="button" className="spell-link-btn" onClick={() => setMonsterInfoModal(m)}>
+                              INFO
+                            </button>
+                            <button type="button" className="btn-action clickable btn-small" onClick={() => addBestiaryMonsterToCombat(m)}>
+                              + Añadir
+                            </button>
+                          </div>
+                          );
+                        })
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
 
         {/* ========================================== */}
         {/* PAGINA 4: TESOROS Y EXPERIENCIA            */}
@@ -5611,21 +8794,70 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
             </div>
           ) : (
             <div className="flex-col gap-5">
-              <div className="border padding-6 bg-white flex-col gap-3">
-                <div>
-                  <h3 style={{ margin: 0 }}>{parsedModule.title}</h3>
-                  <div className="italic text-muted" style={{ fontSize: '0.8rem' }}>
+              {(() => {
+                const moduleCoverUrl =
+                  parsedModule.coverUrl && parsedModule.coverUrl !== '/assets/adventure/lorggoid.png'
+                    ? parsedModule.coverUrl
+                    : /santuarios de lodo de lorgg/i.test(parsedModule.title)
+                    ? '/assets/adventure/lorggoid_cover_color.jpg'
+                    : parsedModule.coverUrl;
+                return (
+              <div
+                className="border padding-6 bg-white flex-col gap-3"
+                style={
+                  moduleCoverUrl
+                    ? {
+                        position: 'relative',
+                        overflow: 'hidden',
+                        backgroundImage: `linear-gradient(90deg, rgba(255,255,255,0.80) 0%, rgba(255,255,255,0.60) 46%, rgba(255,255,255,0.34) 100%), url("${moduleCoverUrl}")`,
+                        backgroundSize: 'cover',
+                        backgroundPosition: 'center 34%',
+                        backgroundRepeat: 'no-repeat',
+                      }
+                    : undefined
+                }
+              >
+                <div style={{ position: 'relative', zIndex: 1 }}>
+                  <h3 style={{ margin: 0, textShadow: moduleCoverUrl ? '0 1px 2px rgba(255,255,255,0.95), 0 0 8px rgba(255,255,255,0.75)' : undefined }}>
+                    {parsedModule.title}
+                  </h3>
+                  <div
+                    className="italic text-muted"
+                    style={{
+                      fontSize: '0.8rem',
+                      color: moduleCoverUrl ? '#0f172a' : undefined,
+                      fontWeight: moduleCoverUrl ? 600 : undefined,
+                      textShadow: moduleCoverUrl ? '0 1px 2px rgba(255,255,255,0.95), 0 0 6px rgba(255,255,255,0.7)' : undefined,
+                    }}
+                  >
                     {parsedModule.subtitle}
                   </div>
                 </div>
-                <div className="flex gap-3 flex-wrap pt-2 border-top align-center">
-                  <span className="bold" style={{ fontSize: '0.78rem' }}>Mapas listos:</span>
+                <div
+                  className="flex gap-3 flex-wrap pt-2 border-top align-center"
+                  style={{ position: 'relative', zIndex: 1, borderTopColor: moduleCoverUrl ? 'rgba(15,23,42,0.28)' : undefined }}
+                >
+                  <span
+                    className="bold"
+                    style={{
+                      fontSize: '0.78rem',
+                      textShadow: moduleCoverUrl ? '0 1px 2px rgba(255,255,255,0.95), 0 0 6px rgba(255,255,255,0.8)' : undefined,
+                    }}
+                  >
+                    Mapas listos:
+                  </span>
                   {parsedModule.maps.map((mp, idx) => (
                     <button
                       key={idx}
                       type="button"
                       className="spell-link-btn"
-                      style={gridCal.url === mp.url ? { background: '#111', color: '#fff' } : undefined}
+                      style={
+                        gridCal.url === mp.url
+                          ? { background: '#111', color: '#fff' }
+                          : moduleCoverUrl
+                          ? { background: 'rgba(255,255,255,0.92)' }
+                          : undefined
+                      }
                       onClick={() => loadModuleMapEntry(mp)}
                     >
                       {gridCal.url === mp.url ? '✓ ' : ''}{mp.title}
@@ -5652,6 +8884,8 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
                   </button>
                 </div>
               </div>
+                );
+              })()}
 
               {parsedModule.chapters.map((chap) => {
                 const isCollapsed = Boolean(collapsedChapters[chap.id]);
@@ -5864,18 +9098,29 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
         )}
       </div>
 
-      {/* BOTÓN FLOTANTE IZQUIERDO: LANZAR ENEMIGOS / FINALIZAR TURNO */}
-      {(combatActive || unrevealedCount > 0) && (
+      {/* BOTÓN FLOTANTE IZQUIERDO: LANZAR ENEMIGOS SELECCIONADOS / FINALIZAR TURNO */}
+      {(combatActive || selectedUnrevealedCount > 0) && (
         <div className="fab-left-container" id="dm-fab-left-container">
-          {unrevealedCount > 0 && (
+          {selectedUnrevealedCount > 0 && (
             <HexD20Button
               id="fab-dm-launch-enemies"
               tone="launch"
               compact={combatActive}
               label={combatActive ? 'REFUERZOS' : 'LANZAR'}
-              sublabel={combatActive ? `+${unrevealedCount}` : `${unrevealedCount} enem.`}
-              title="Abrir preparación y lanzar enemigos al mapa"
-              onClick={() => setShowStagingModal(true)}
+              sublabel={combatActive ? `+${selectedUnrevealedCount}` : `${selectedUnrevealedCount} enem.`}
+              title="Abrir preparación y lanzar únicamente los enemigos seleccionados"
+              onClick={() => {
+                const selSet = new Set(selectedMapTokenIds);
+                const unrevealed = combatantsRef.current.filter(
+                  (c) => !c.isPc && !c.isRevealed && !c.isDead && selSet.has(c.id)
+                );
+                const hasNewStaged = unrevealed.some((c) => autoPlacedMobIdsRef.current.has(c.id));
+                if (hasNewStaged) {
+                  setShowStagingModal(true);
+                } else {
+                  launchEncounter();
+                }
+              }}
             />
           )}
           {combatActive && (() => {
@@ -6028,12 +9273,21 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
                     className="hp-btn flex-1"
                     onClick={() => {
                       const prevHp = selectedPlayerObj.hp;
-                      const nextHp = Math.max(-10, Math.min(selectedPlayerObj.maxHp, prevHp + delta));
+                      const useDd = Boolean(houseRules2026Ref.current.deathsDoor);
+                      const minHp = useDd ? -10 : 0;
+                      const nextHp = Math.max(minHp, Math.min(selectedPlayerObj.maxHp, prevHp + delta));
                       hostRef.current?.sendTo(selectedPlayerObj.peerId, { type: 'APPLY_HP_DELTA', payload: { newHp: nextHp } });
                       syncBotPlayerHp(selectedPlayerObj.peerId, nextHp);
-                      const nowDead = nextHp <= 0;
-                      if (prevHp > 0 && nowDead) {
+                      const nowDead = useDd ? nextHp <= -10 : nextHp <= 0;
+                      const nowAtDeathsDoor = useDd && nextHp <= 0 && nextHp > -10;
+                      if ((!useDd && prevHp > 0 && nowDead) || (useDd && prevHp > -10 && nowDead)) {
                         hostRef.current?.sendTo(selectedPlayerObj.peerId, { type: 'PC_DEATH', payload: {} });
+                        enqueueDramaticBanner({
+                          kind: 'death_pc',
+                          title: `¡${selectedPlayerObj.name.toUpperCase()} HA CAÍDO!`,
+                          subtitle: pickPcDeathLine(selectedPlayerObj.name),
+                          durationMs: 2800,
+                        }, true);
                       } else if (prevHp <= 0 && nextHp > 0) {
                         hostRef.current?.sendTo(selectedPlayerObj.peerId, { type: 'PC_REVIVED', payload: { newHp: nextHp } });
                       }
@@ -6044,7 +9298,13 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
                       setCombatants((prev) =>
                         prev.map((c) =>
                           c.peerId === selectedPlayerObj.peerId
-                            ? { ...c, hp: nextHp, isDead: nowDead, isAtDeathsDoor: nextHp <= 0 && nextHp > -10 }
+                            ? {
+                                ...c,
+                                hp: nextHp,
+                                isDead: nowDead,
+                                isAtDeathsDoor: nowAtDeathsDoor,
+                                isStabilized: nextHp > 0 || nowDead ? false : c.isStabilized,
+                              }
                             : c
                         )
                       );
@@ -6194,6 +9454,30 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
                 )}
               </div>
 
+              <div className="flex gap-4 mt-2 flex-wrap">
+                <button
+                  type="button"
+                  className="btn-action flex-1"
+                  style={{ justifyContent: 'center', background: '#164e29', color: '#fff' }}
+                  onClick={() => quickLevelUpPlayer(selectedPlayerObj)}
+                  title="Subir 1 nivel tirando dado de PG automáticamente"
+                >
+                  +1 Nivel
+                </button>
+                <button
+                  type="button"
+                  className="btn-action flex-1"
+                  style={{ justifyContent: 'center', background: '#111', color: '#fff' }}
+                  onClick={() => {
+                    setEditingSheetPeerId(selectedPlayerObj.peerId);
+                    setSelectedPlayerPeerId(null);
+                  }}
+                  title="Editar nivel, atributos, conjuros, equipo, monedas y notas"
+                >
+                  Editar Ficha / Conjuros
+                </button>
+              </div>
+
               <div className="flex gap-4 mt-2">
                 <button
                   type="button"
@@ -6210,12 +9494,29 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
                   type="button"
                   className="btn-action btn-danger"
                   onClick={() => {
-                    hostRef.current?.sendTo(selectedPlayerObj.peerId, { type: 'KICK', payload: { reason: 'Expulsado por el Árbitro.' } });
+                    const kickedPeerId = selectedPlayerObj.peerId;
+                    const kickedName = selectedPlayerObj.name;
+                    hostRef.current?.sendTo(kickedPeerId, { type: 'KICK', payload: { reason: 'Expulsado por el Árbitro.' } });
                     setPlayers((prev) => {
                       const next = { ...prev };
-                      delete next[selectedPlayerObj.peerId];
+                      delete next[kickedPeerId];
                       return next;
                     });
+                    setPlayerDecls((prev) => {
+                      if (!(kickedPeerId in prev)) return prev;
+                      const next = { ...prev };
+                      delete next[kickedPeerId];
+                      return next;
+                    });
+                    setCombatants((prev) =>
+                      prev.filter(
+                        (c) =>
+                          !c.isPc ||
+                          (c.peerId !== kickedPeerId &&
+                            c.id !== `pc_${kickedPeerId}` &&
+                            (!kickedName || c.name !== kickedName))
+                      )
+                    );
                     setSelectedPlayerPeerId(null);
                   }}
                 >
@@ -6258,6 +9559,32 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
                 </div>
               )}
               <div className="border-top pt-4 mt-4">
+                <strong>Conjuros ({fullSheetPlayerObj.spells?.length || 0}):</strong>
+                {(fullSheetPlayerObj.spells || []).length === 0 ? (
+                  <div className="italic text-muted" style={{ fontSize: '0.78rem', marginTop: '4px' }}>
+                    Sin conjuros.
+                  </div>
+                ) : (
+                  <div className="flex gap-3 flex-wrap mt-2">
+                    {(fullSheetPlayerObj.spells || []).map((sp) => (
+                      <span
+                        key={sp.id}
+                        className="trait-badge"
+                        style={{
+                          margin: 0,
+                          fontSize: '0.72rem',
+                          background: sp.spent ? '#666' : '#164e29',
+                          opacity: sp.spent ? 0.65 : 1,
+                        }}
+                      >
+                        N{sp.level} · {sp.displayName}{sp.spent ? ' (gastado)' : ''}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="border-top pt-4 mt-4">
                 <strong>Equipo ({fullSheetPlayerObj.inventory?.length || 0}):</strong>
                 <div className="flex-col gap-2 mt-2">
                   {(fullSheetPlayerObj.inventory || []).map((eq, idx) => (
@@ -6276,6 +9603,28 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
                     </div>
                   ))}
                 </div>
+              </div>
+
+              <div className="flex gap-4 mt-4 pt-3 border-top">
+                <button
+                  type="button"
+                  className="btn-action flex-1"
+                  style={{ justifyContent: 'center', background: '#164e29', color: '#fff' }}
+                  onClick={() => quickLevelUpPlayer(fullSheetPlayerObj)}
+                >
+                  +1 Nivel
+                </button>
+                <button
+                  type="button"
+                  className="btn-action flex-1"
+                  style={{ justifyContent: 'center', background: '#111', color: '#fff' }}
+                  onClick={() => {
+                    setEditingSheetPeerId(fullSheetPlayerObj.peerId);
+                    setFullSheetPeerId(null);
+                  }}
+                >
+                  Editar Ficha / Conjuros
+                </button>
               </div>
             </div>
           </div>
@@ -6316,8 +9665,17 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
                   <input type="number" className="dm-input" value={customMon.morale} min={2} max={12} onChange={(e) => setCustomMon((p) => ({ ...p, morale: parseInt(e.target.value, 10) || 7 }))} />
                 </div>
                 <div className="flex-col flex-1">
-                  <label className="bold" style={{ fontSize: '0.75rem' }}>MOVIMIENTO (pies/asalto):</label>
+                  <label className="bold" style={{ fontSize: '0.75rem' }}>MOVIMIENTO (pies):</label>
                   <input type="number" className="dm-input" value={customMon.move} min={0} onChange={(e) => setCustomMon((p) => ({ ...p, move: parseInt(e.target.value, 10) || 40 }))} />
+                </div>
+                <div className="flex-col flex-1">
+                  <label className="bold" style={{ fontSize: '0.75rem' }}>TAMAÑO (casillas):</label>
+                  <select className="dm-input" value={customMon.gridSize} onChange={(e) => setCustomMon((p) => ({ ...p, gridSize: parseInt(e.target.value, 10) || 1 }))}>
+                    <option value={1}>1×1 (Estándar)</option>
+                    <option value={2}>2×2 (Grande)</option>
+                    <option value={3}>3×3 (Enorme)</option>
+                    <option value={4}>4×4 (Colosal)</option>
+                  </select>
                 </div>
               </div>
 
@@ -6385,6 +9743,8 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
                   .filter((t) => (t.isPc || t.isNpcAlly) && !t.isDead && t.hp > 0)
                   .map((pc) => {
                     const distFt = getChebyshevFeet(targetPickMonsterObj, pc, gridCal);
+                    const mDecl = monsterDecls[targetPickMonsterObj.id];
+                    const isSpellMode = mDecl?.type === 'spell' || targetPickMonsterObj.plannedAction?.type === 'spell';
                     const atk = targetPickMonsterObj.attacks[targetPickMonsterObj.selectedAttackIdx] || targetPickMonsterObj.attacks[0];
                     return (
                       <button
@@ -6393,30 +9753,47 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
                         className="modal-spell-item"
                         onClick={() => {
                           setCombatants((prev) =>
-                            prev.map((x) =>
-                              x.id === targetPickMonsterObj.id
-                                ? {
-                                    ...x,
-                                    plannedAction: {
-                                      type: atk?.isMissile ? 'missile' : 'melee',
-                                      weaponName: atk?.name || 'Ataque',
-                                      targetId: pc.id,
-                                      targetName: pc.name,
-                                      targetLockedAt: Date.now(),
-                                      dmgFormula: atk?.dmg || '1d6',
-                                      count: atk?.count || 1,
-                                      ba: x.thac0Bonus + (atk?.bonus || 0),
-                                      isSlowWeapon: isSlowWeapon(atk?.name || ''),
-                                      reqAmmo: atk?.reqAmmo || null,
-                                      thrownKey: atk?.thrownKey || null,
-                                      fromLoot: Boolean(atk?.fromLoot),
-                                    },
-                                  }
-                                : x
-                            )
+                            prev.map((x) => {
+                              if (x.id !== targetPickMonsterObj.id) return x;
+                              if (isSpellMode) {
+                                const spName = x.plannedAction?.spellName || mDecl?.spellName || 'Conjuro';
+                                return {
+                                  ...x,
+                                  plannedAction: {
+                                    type: 'spell',
+                                    spellName: spName,
+                                    effectKind: x.plannedAction?.effectKind || inferSpellEffectKind(spName),
+                                    targetId: pc.id,
+                                    targetName: pc.name,
+                                    targetLockedAt: Date.now(),
+                                  },
+                                };
+                              }
+                              return {
+                                ...x,
+                                plannedAction: {
+                                  type: atk?.isMissile ? 'missile' : 'melee',
+                                  weaponName: atk?.name || 'Ataque',
+                                  targetId: pc.id,
+                                  targetName: pc.name,
+                                  targetLockedAt: Date.now(),
+                                  dmgFormula: atk?.dmg || '1d6',
+                                  count: atk?.count || 1,
+                                  ba: x.thac0Bonus + (atk?.bonus || 0),
+                                  isSlowWeapon: isSlowWeapon(atk?.name || ''),
+                                  reqAmmo: atk?.reqAmmo || null,
+                                  thrownKey: atk?.thrownKey || null,
+                                  fromLoot: Boolean(atk?.fromLoot),
+                                },
+                              };
+                            })
                           );
                           setMonsterTargetPickId(null);
-                          addLog(`[OBJETIVO] ${targetPickMonsterObj.name} atacará a ${pc.name} (${distFt}’)${isSlowWeapon(atk?.name || '') ? ' [arma lenta]' : ''}.`, 'sys-msg');
+                          if (isSpellMode) {
+                            addLog(`[OBJETIVO CONJURO] ${targetPickMonsterObj.name} apunta su conjuro hacia ${pc.name} (${distFt}’).`, 'sys-msg');
+                          } else {
+                            addLog(`[OBJETIVO] ${targetPickMonsterObj.name} atacará a ${pc.name} (${distFt}’)${isSlowWeapon(atk?.name || '') ? ' [arma lenta]' : ''}.`, 'sys-msg');
+                          }
                         }}
                       >
                         <span className="bold">{pc.name}</span>
@@ -6805,7 +10182,7 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
             <div className="modal-body" style={{ padding: '12px', fontSize: '0.88rem', lineHeight: 1.45 }}>
               {'nombre' in monsterInfoModal ? (
                 <>
-                  <div><strong>CA:</strong> {monsterInfoModal.ca} | <strong>DG:</strong> {monsterInfoModal.dg}</div>
+                  <div><strong>CA:</strong> {monsterInfoModal.ca} | <strong>DG:</strong> {monsterInfoModal.dg} | <strong>Tamaño:</strong> {getTokenGridSize(monsterInfoModal.gridSize)}×{getTokenGridSize(monsterInfoModal.gridSize)} ({getTokenGridSize(monsterInfoModal.gridSize) * (gridCal.scaleFeet || 10)}’)</div>
                   <div><strong>Ataques:</strong> {monsterInfoModal.ataque}</div>
                   <div><strong>GAC0:</strong> {monsterInfoModal.gac0} | <strong>MV:</strong> {monsterInfoModal.mv}</div>
                   <div><strong>Salvaciones:</strong> {monsterInfoModal.ts}</div>
@@ -6891,7 +10268,7 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
                     </option>
                   ))}
                   {combatants
-                    .filter((c) => !c.isPc)
+                    .filter((c) => !c.isPc && !c.isFleeing && !c.hasFled)
                     .map((m) => (
                       <option key={m.id} value={`CORPSE:${m.id}`}>
                         En botín de: {m.name}
@@ -6973,14 +10350,64 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
             <div className="modal-body" style={{ padding: '12px', gap: '8px' }}>
               <div className="border padding-6 bg-light">
                 <span className="bold" style={{ fontSize: '0.75rem', fontFamily: 'var(--font-heading)' }}>
-                  ENEMIGOS EN ESPERA:
+                  ENEMIGOS SELECCIONADOS ({selectedUnrevealedCount}):
                 </span>
                 <div className="italic" style={{ fontSize: '0.85rem', marginTop: '3px' }}>
-                  {combatants
-                    .filter((c) => !c.isPc && !c.isRevealed)
-                    .map((c) => c.name)
-                    .join(', ')}
+                  {selectedUnrevealedEnemies.map((c) => c.name).join(', ')}
                 </div>
+              </div>
+              <div className="border padding-6 flex-col gap-4" style={{ background: '#fafafa' }}>
+                <span className="bold" style={{ fontSize: '0.75rem', fontFamily: 'var(--font-heading)' }}>
+                  ENTORNO (DISTANCIA DE ENCUENTRO OSE):
+                </span>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
+                  <button
+                    type="button"
+                    className="clickable"
+                    aria-pressed={stagingEnvironment === 'dungeon'}
+                    onClick={() => setStagingEnvironment('dungeon')}
+                    style={{
+                      padding: '6px 4px',
+                      fontSize: '0.78rem',
+                      fontFamily: 'var(--font-heading)',
+                      fontWeight: stagingEnvironment === 'dungeon' ? 800 : 600,
+                      border: stagingEnvironment === 'dungeon' ? '2px solid #000' : '1px solid #999',
+                      background: stagingEnvironment === 'dungeon' ? 'var(--ose-green)' : '#fff',
+                      color: '#111',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    Mazmorra (2d6×10’)
+                  </button>
+                  <button
+                    type="button"
+                    className="clickable"
+                    aria-pressed={stagingEnvironment === 'wilderness'}
+                    onClick={() => setStagingEnvironment('wilderness')}
+                    style={{
+                      padding: '6px 4px',
+                      fontSize: '0.78rem',
+                      fontFamily: 'var(--font-heading)',
+                      fontWeight: stagingEnvironment === 'wilderness' ? 800 : 600,
+                      border: stagingEnvironment === 'wilderness' ? '2px solid #000' : '1px solid #999',
+                      background: stagingEnvironment === 'wilderness' ? 'var(--ose-green)' : '#fff',
+                      color: '#111',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    Exteriores (4d6×10’)
+                  </button>
+                </div>
+                <label className="flex align-center gap-6 clickable" style={{ marginTop: '2px' }}>
+                  <input
+                    type="checkbox"
+                    checked={stagingAutoPlace}
+                    onChange={(e) => setStagingAutoPlace(e.target.checked)}
+                  />
+                  <span style={{ fontSize: '0.8rem' }}>
+                    Colocar a distancia OSE respecto a los PJ (1d4×10’ si hay sorpresa). Los tokens movidos a mano mantienen su sitio.
+                  </span>
+                </label>
               </div>
               <label className="flex align-center gap-8 clickable border padding-6">
                 <input type="checkbox" checked={stagingReaction} onChange={(e) => setStagingReaction(e.target.checked)} />
@@ -6991,7 +10418,9 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
                 <span style={{ fontSize: '0.85rem' }}>Tirar Sorpresa (1-2 en 1d6)</span>
               </label>
               <button type="button" className="btn-rest" style={{ justifyContent: 'center', padding: '10px', fontSize: '1rem' }} onClick={launchEncounter}>
-                LANZAR Y ARRANCAR COMBATE
+                {combatActive
+                  ? `LANZAR REFUERZOS (${selectedUnrevealedCount})`
+                  : `LANZAR Y ARRANCAR COMBATE (${selectedUnrevealedCount})`}
               </button>
             </div>
           </div>
@@ -7029,7 +10458,7 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
                 </div>
               )}
               {combatants
-                .filter((c) => !c.isPc && !c.isDead && c.hp > 0)
+                .filter((c) => !c.isPc && Boolean(c.isRevealed) && !c.isDead && c.hp > 0)
                 .map((m) => {
                   const curType = monsterDecls[m.id]?.type || (m.isFleeing ? 'flee' : 'attack');
                   return (
@@ -7056,8 +10485,8 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
                         >
                           <option value="attack">Ataque / Acción normal</option>
                           <option value="spell">Lanzar Conjuro (0’ mov)</option>
-                          <option value="retreat">Retirada Defensiva (1/2 mov)</option>
-                          <option value="flee">Huir (+2 enemigos, sin escudo)</option>
+                          <option value="retreat">Retirada Defensiva (1/2 mov combate)</option>
+                          <option value="flee">Huir (mov. exploración, +2 enemigos, sin escudo)</option>
                         </select>
                       </div>
                       {curType === 'spell' && (
@@ -7314,10 +10743,21 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
                 </select>
               </div>
               <div>
-                <span className="bold" style={{ fontSize: '0.82rem', fontFamily: 'var(--font-heading)' }}>SISTEMA DE CA EN CONSOLA:</span>
+                <span className="bold" style={{ fontSize: '0.82rem', fontFamily: 'var(--font-heading)' }}>CA EN CONSOLA:</span>
                 <select className="dm-select" value={settings.acSystem} onChange={(e) => setSettings((p) => ({ ...p, acSystem: e.target.value as 'asc' | 'desc' }))}>
                   <option value="desc">CA Descendente (OSE clásico)</option>
                   <option value="asc">CA Ascendente (CAA)</option>
+                </select>
+              </div>
+              <div>
+                <span className="bold" style={{ fontSize: '0.82rem', fontFamily: 'var(--font-heading)' }}>PG VISIBLES A JUGADORES:</span>
+                <select
+                  className="dm-select"
+                  value={settings.playerHpVisibility}
+                  onChange={(e) => setSettings((p) => ({ ...p, playerHpVisibility: e.target.value as 'self' | 'party' }))}
+                >
+                  <option value="party">Todo el grupo (nunca enemigos)</option>
+                  <option value="self">Solo los del propio jugador (nunca enemigos)</option>
                 </select>
               </div>
               <label className="flex align-center gap-8 clickable">
@@ -7332,20 +10772,20 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
                 <input type="checkbox" checked={settings.freeDice} onChange={(e) => setSettings((p) => ({ ...p, freeDice: e.target.checked }))} />
                 <span style={{ fontSize: '0.85rem' }}>Mostrar botón flotante de dados</span>
               </label>
+              <label className="flex align-center gap-8 clickable">
+                <input
+                  type="checkbox"
+                  checked={houseRules2026.deathsDoor}
+                  onChange={(e) => setHouseRules2026((p) => ({ ...p, deathsDoor: e.target.checked }))}
+                />
+                <span style={{ fontSize: '0.85rem' }}>Regla opcional: Al Borde de la Muerte / Estabilizar (0 a -9 PG, muere a -10)</span>
+              </label>
 
               {edition === '2026' && (
                 <div className="border padding-6 mt-4 flex-col gap-6" style={{ background: 'var(--surface-panel)' }}>
                   <div className="bold" style={{ fontSize: '0.82rem', fontFamily: 'var(--font-heading)', borderBottom: '1px solid var(--border-color)', paddingBottom: '3px' }}>
                     REGLAS OPCIONALES OSE 2026
                   </div>
-                  <label className="flex align-center gap-8 clickable">
-                    <input
-                      type="checkbox"
-                      checked={houseRules2026.deathsDoor}
-                      onChange={(e) => setHouseRules2026((p) => ({ ...p, deathsDoor: e.target.checked }))}
-                    />
-                    <span style={{ fontSize: '0.8rem' }}>Al Borde de la Muerte (0 a -9 PG, muere a -10)</span>
-                  </label>
                   <label className="flex align-center gap-8 clickable">
                     <input
                       type="checkbox"
@@ -7389,7 +10829,7 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
                 </div>
               )}
 
-              <ThemeSettingsControls />
+              <ThemeSettingsControls showDmOptions />
 
               <button type="button" className="btn-action" style={{ justifyContent: 'center', padding: '8px' }} onClick={() => setShowSettingsModal(false)}>
                 GUARDAR AJUSTES
@@ -7512,12 +10952,13 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
           onChangeMapView={setDmMapView}
           onClose={() => setCanvasModalMode(null)}
           onSaveCalibration={(nextCal) => {
-            setGridCal(nextCal);
+            persistCalibrationForMap(nextCal);
             setCanvasModalMode(null);
             addLog(`[GRID] Calibración guardada (${nextCal.gridColumns}×${nextCal.gridRows}, celda ${nextCal.cellWidthPx}×${nextCal.cellHeightPx}px).`, 'sys-msg');
           }}
           onSendSnippetToPlayers={(nextCal, cropped) => {
-            setGridCal(nextCal);
+            persistCalibrationForMap(nextCal);
+            lastBroadcastSnippetKeyRef.current = '';
             setSnippet(cropped);
             setCanvasModalMode(null);
             addLog('[MAPA TÁCTICO] Recorte con niebla enviado a los jugadores.', 'sys-msg');
@@ -7544,9 +10985,284 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
         />
       )}
 
+      {/* MODAL: EDICIÓN COMPLETA DE FICHA DE PJ (NIVEL, CONJUROS, EQUIPO, ATRIBUTOS) */}
+      {editingSheetPeerId && players[editingSheetPeerId] && (
+        <PlayerSheetEditorModal
+          open={Boolean(editingSheetPeerId)}
+          player={players[editingSheetPeerId]}
+          allPlayers={Object.values(players)}
+          edition={edition}
+          onSelectPlayer={(pid) => setEditingSheetPeerId(pid)}
+          onClose={() => setEditingSheetPeerId(null)}
+          onApply={(pid, nextChar, summaryLog) => {
+            applyDmSheetEdit(pid, nextChar, summaryLog);
+            setEditingSheetPeerId(null);
+          }}
+        />
+      )}
+
+      {/* MODAL: ELEGIR IMAGEN DE TOKEN ENEMIGO */}
+      {tokenImagePickerId && (() => {
+        const pickerTok = combatants.find((c) => c.id === tokenImagePickerId && !c.isPc);
+        if (!pickerTok) return null;
+        const baseName = getMonsterBaseName(pickerTok.name);
+        const adventureTokens = BUILT_IN_TOKEN_GALLERY.filter((g) => g.category === 'adventure');
+        const pregenTokens = BUILT_IN_TOKEN_GALLERY.filter((g) => g.category === 'pregen');
+        return (
+          <div
+            className="modal-overlay"
+            style={{ zIndex: 100075 }}
+            onClick={(e) => e.target === e.currentTarget && setTokenImagePickerId(null)}
+          >
+            <div className="modal-content" style={{ maxWidth: '480px' }}>
+              <div className="modal-header">
+                <h3 style={{ color: 'white', margin: 0 }}>IMAGEN DEL TOKEN</h3>
+                <button type="button" className="btn-delete" onClick={() => setTokenImagePickerId(null)}>
+                  ✕
+                </button>
+              </div>
+              <div className="modal-body flex-col gap-5" style={{ padding: '14px', maxHeight: '78vh', overflowY: 'auto' }}>
+                <div className="flex align-center gap-5" style={{ paddingBottom: '8px', borderBottom: '1px solid #e2e8f0' }}>
+                  <div
+                    style={{
+                      width: '62px',
+                      height: '62px',
+                      borderRadius: '50%',
+                      border: '2.5px solid #b71c1c',
+                      background: pickerTok.portraitUrl ? '#ffffff' : '#b71c1c',
+                      color: '#ffffff',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      fontWeight: 800,
+                      fontFamily: 'var(--font-heading)',
+                      fontSize: '0.95rem',
+                      overflow: 'hidden',
+                      flexShrink: 0,
+                    }}
+                  >
+                    {pickerTok.portraitUrl ? (
+                      <img
+                        src={pickerTok.portraitUrl}
+                        alt={pickerTok.name}
+                        style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block', filter: 'grayscale(100%) contrast(1.06)' }}
+                      />
+                    ) : (
+                      pickerTok.name.slice(0, 3).toUpperCase()
+                    )}
+                  </div>
+                  <div className="flex-col" style={{ gap: '2px', minWidth: 0 }}>
+                    <div style={{ fontWeight: 800, fontSize: '0.96rem', fontFamily: 'var(--font-heading)' }}>{pickerTok.name}</div>
+                    <div style={{ fontSize: '0.76rem', color: '#475569' }}>
+                      Tipo base: <b>{baseName || pickerTok.name}</b>
+                      {!pickerTok.isRevealed ? ' · Sin lanzar aún' : ' · En combate'}
+                    </div>
+                  </div>
+                </div>
+
+                {baseName && (
+                  <label
+                    className="flex align-center gap-4"
+                    style={{ fontSize: '0.78rem', fontWeight: 600, cursor: 'pointer', userSelect: 'none' }}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={tokenPickerApplyAll}
+                      onChange={(e) => setTokenPickerApplyAll(e.target.checked)}
+                      style={{ width: '16px', height: '16px', accentColor: '#141414', cursor: 'pointer' }}
+                    />
+                    <span>Aplicar también a todos los «{baseName}» y recordar para futuros</span>
+                  </label>
+                )}
+
+                <div className="flex gap-4 flex-wrap">
+                  <button
+                    type="button"
+                    className="btn-action clickable flex-1"
+                    disabled={tokenPickerBusy}
+                    style={{ justifyContent: 'center', padding: '8px 10px', fontSize: '0.78rem' }}
+                    onClick={() => tokenImageFileRef.current?.click()}
+                  >
+                    {tokenPickerBusy ? 'Procesando imagen...' : 'Subir imagen desde dispositivo'}
+                  </button>
+                  <input
+                    ref={tokenImageFileRef}
+                    type="file"
+                    accept="image/*"
+                    style={{ display: 'none' }}
+                    onChange={handleEnemyTokenFileUpload}
+                  />
+                  {pickerTok.portraitUrl && (
+                    <button
+                      type="button"
+                      className="btn-action clickable"
+                      style={{ background: '#475569', color: '#fff', padding: '8px 12px', fontSize: '0.78rem' }}
+                      onClick={() => applyEnemyTokenPortrait(pickerTok.id, null)}
+                    >
+                      Quitar imagen
+                    </button>
+                  )}
+                </div>
+
+                <div>
+                  <div style={{ fontFamily: 'var(--font-heading)', fontSize: '0.74rem', fontWeight: 800, color: '#334155', marginBottom: '6px' }}>
+                    AVENTURA DE INICIO (PDF)
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(92px, 1fr))', gap: '8px' }}>
+                    {adventureTokens.map((entry) => {
+                      const isSel = pickerTok.portraitUrl === entry.url;
+                      return (
+                        <button
+                          key={entry.id}
+                          type="button"
+                          onClick={() => applyEnemyTokenPortrait(pickerTok.id, entry.url)}
+                          style={{
+                            display: 'flex',
+                            flexDirection: 'column',
+                            alignItems: 'center',
+                            gap: '4px',
+                            padding: '6px 4px',
+                            background: isSel ? '#fef2f2' : '#f8fafc',
+                            border: isSel ? '2px solid #b71c1c' : '1px solid #cbd5e1',
+                            borderRadius: '4px',
+                            cursor: 'pointer',
+                          }}
+                        >
+                          <img
+                            src={entry.url}
+                            alt={entry.label}
+                            style={{
+                              width: '50px',
+                              height: '50px',
+                              borderRadius: '50%',
+                              objectFit: 'cover',
+                              border: '1.5px solid #141414',
+                              background: '#fff',
+                              filter: 'grayscale(100%) contrast(1.06)',
+                            }}
+                          />
+                          <span style={{ fontSize: '0.68rem', fontWeight: 700, color: '#0f172a', textAlign: 'center', lineHeight: 1.2 }}>
+                            {entry.label}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div>
+                  <div style={{ fontFamily: 'var(--font-heading)', fontSize: '0.74rem', fontWeight: 800, color: '#334155', marginBottom: '6px' }}>
+                    PERSONAJES Y ARQUETIPOS
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(92px, 1fr))', gap: '8px' }}>
+                    {pregenTokens.map((entry) => {
+                      const isSel = pickerTok.portraitUrl === entry.url;
+                      return (
+                        <button
+                          key={entry.id}
+                          type="button"
+                          onClick={() => applyEnemyTokenPortrait(pickerTok.id, entry.url)}
+                          style={{
+                            display: 'flex',
+                            flexDirection: 'column',
+                            alignItems: 'center',
+                            gap: '4px',
+                            padding: '6px 4px',
+                            background: isSel ? '#fef2f2' : '#f8fafc',
+                            border: isSel ? '2px solid #b71c1c' : '1px solid #cbd5e1',
+                            borderRadius: '4px',
+                            cursor: 'pointer',
+                          }}
+                        >
+                          <img
+                            src={entry.url}
+                            alt={entry.label}
+                            style={{
+                              width: '50px',
+                              height: '50px',
+                              borderRadius: '50%',
+                              objectFit: 'cover',
+                              border: '1.5px solid #141414',
+                              background: '#fff',
+                              filter: 'grayscale(100%) contrast(1.06)',
+                            }}
+                          />
+                          <span style={{ fontSize: '0.68rem', fontWeight: 700, color: '#0f172a', textAlign: 'center', lineHeight: 1.2 }}>
+                            {entry.label}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* MODAL: SALVACIONES PENDIENTES DE JUGADORES */}
+      {pendingSavePrompt && (
+        <div className="modal-overlay" style={{ zIndex: 100080, background: 'rgba(0,0,0,0.75)' }}>
+          <div className="modal-content" style={{ maxWidth: '460px', border: '3px solid #991b1b' }}>
+            <div className="modal-header" style={{ background: '#991b1b' }}>
+              <h3 style={{ color: 'white', margin: 0 }}>SALVACIONES PENDIENTES</h3>
+            </div>
+            <div className="modal-body flex-col gap-6" style={{ padding: '14px' }}>
+              <div style={{ fontWeight: 'bold', fontSize: '0.96rem' }}>
+                {pendingSavePrompt.actorName} · {pendingSavePrompt.title}
+              </div>
+              <div style={{ fontSize: '0.8rem', color: '#333' }}>
+                {pendingSavePrompt.spec.summary}
+              </div>
+              <div style={{ fontSize: '0.8rem', fontWeight: 'bold' }}>
+                Categoría: {getSaveCodeLabel(pendingSavePrompt.spec.saveType)}
+                {pendingSavePrompt.baseDamageRolled > 0 && (
+                  <span> · Daño base: {pendingSavePrompt.baseDamageRolled} PG</span>
+                )}
+              </div>
+              <div className="flex-col gap-4" style={{ maxHeight: '220px', overflowY: 'auto' }}>
+                {pendingSavePrompt.targets.map((t) => (
+                  <div
+                    key={t.combatantId}
+                    className="flex justify-between align-center border padding-4"
+                    style={{
+                      background:
+                        t.status === 'passed' ? '#dcfce7' : t.status === 'failed' ? '#fee2e2' : '#fef9c3',
+                      fontSize: '0.82rem',
+                    }}
+                  >
+                    <span>
+                      <strong>{t.name}</strong> (Obj. {t.saveTarget}+
+                      {t.saveMod ? `, mod ${t.saveMod >= 0 ? `+${t.saveMod}` : t.saveMod}` : ''})
+                    </span>
+                    <span style={{ fontWeight: 'bold' }}>
+                      {t.status === 'pending'
+                        ? 'Esperando tirada...'
+                        : t.status === 'passed'
+                          ? `SALVADO (${t.total})`
+                          : `FALLO (${t.total})`}
+                    </span>
+                  </div>
+                ))}
+              </div>
+              <button
+                type="button"
+                className="btn-action clickable"
+                style={{ background: '#991b1b', color: '#fff', justifyContent: 'center', padding: '9px' }}
+                onClick={() => finalizePendingSavePrompt(pendingSavePrompt)}
+              >
+                Auto-tirar pendientes y aplicar efecto
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* OVERLAY DE DADOS & DIÁLOGOS */}
       <DiceOverlay
         narrative={diceNarrative}
+        combatants={combatants}
         onClose={() => {
           if (seqQueueRef.current) {
             playNextSequenceStep();

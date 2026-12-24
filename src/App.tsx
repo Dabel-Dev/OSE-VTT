@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { PlayerView } from './components/player/PlayerView';
 import { DMView } from './components/dm/DMView';
 import { createDefaultCharacter, OSE } from './data/oseRules';
-import { getPregenGroups, type PregenCharacterEntry } from './data/pregents';
+import { getPregenGroups, hydratePregenCharacter, type PregenCharacterEntry } from './data/pregents';
 import type { CharacterState, RuleEdition } from './types/ose';
 import { useThemePrefs } from './utils/themePrefs';
 
@@ -38,6 +38,9 @@ export default function App() {
   const [devToast, setDevToast] = useState<string | null>(null);
   const [playerLoadKey, setPlayerLoadKey] = useState<number>(0);
   const [inspectedPregen, setInspectedPregen] = useState<PregenCharacterEntry | null>(null);
+  const [takenPregenIds, setTakenPregenIds] = useState<string[]>([]);
+  const [pregenConflictBanner, setPregenConflictBanner] = useState<string | null>(null);
+  const [pendingReconnectRoom, setPendingReconnectRoom] = useState<string | null>(null);
   const tapTimesRef = useRef<number[]>([]);
 
   const toggleDevMode = () => {
@@ -117,6 +120,11 @@ export default function App() {
 
   const selectRole = (next: AppRole) => {
     setInspectedPregen(null);
+    if (next === 'hub' || next === 'player_mode') {
+      setPregenConflictBanner(null);
+      setTakenPregenIds([]);
+      setPendingReconnectRoom(null);
+    }
     setRole(next);
     if (typeof window !== 'undefined') {
       const url = new URL(window.location.href);
@@ -131,6 +139,7 @@ export default function App() {
   };
 
   const handleConfirmPregen = (entry: PregenCharacterEntry) => {
+    if (takenPregenIds.includes(entry.id)) return;
     const key = edition === '2026' ? PLAYER_STORAGE_KEY_2026 : PLAYER_STORAGE_KEY;
     const built = entry.buildCharacter(edition);
     try {
@@ -138,6 +147,7 @@ export default function App() {
     } catch {
       // ignore storage errors
     }
+    setPregenConflictBanner(null);
     setInspectedPregen(null);
     setPlayerLoadKey((k) => k + 1);
     selectRole('player');
@@ -166,7 +176,8 @@ export default function App() {
       if (raw) {
         const parsed = JSON.parse(raw) as CharacterState;
         if (parsed && (parsed.wizardCompleted || parsed.name)) {
-          localStorage.setItem(key, JSON.stringify({ ...parsed, wizardCompleted: true }));
+          const hydrated = hydratePregenCharacter({ ...parsed, wizardCompleted: true });
+          localStorage.setItem(key, JSON.stringify(hydrated));
           setPlayerLoadKey((k) => k + 1);
           selectRole('player');
           return;
@@ -192,9 +203,27 @@ export default function App() {
         initialRoom={initialRoom}
         edition={edition}
         devMode={devMode}
+        autoConnectRoom={pendingReconnectRoom}
+        onAutoConnectConsumed={() => setPendingReconnectRoom(null)}
         onToggleDevMode={toggleDevMode}
         onChangeEdition={handleSetEdition}
-        onOpenPregenSelector={() => selectRole('player_pregens')}
+        onOpenPregenSelector={(takenIds, activeRoom) => {
+          setTakenPregenIds(Array.isArray(takenIds) ? takenIds : []);
+          setPregenConflictBanner(null);
+          setPendingReconnectRoom(activeRoom || null);
+          selectRole('player_pregens');
+        }}
+        onPregenTakenConflict={(info) => {
+          const merged = Array.from(
+            new Set([...(info.takenPregenIds || []), ...(info.pregenId ? [info.pregenId] : [])].filter(Boolean))
+          );
+          setTakenPregenIds(merged);
+          setPendingReconnectRoom(info.roomCode || initialRoom);
+          setPregenConflictBanner(
+            `Otro jugador ya ha sincronizado con ${info.charName} en la sala ${info.roomCode}. Ese personaje no puede repetirse: elige otro disponible y se reconectará automáticamente.`
+          );
+          selectRole('player_pregens');
+        }}
         onExitToHub={() => selectRole('hub')}
       />
     );
@@ -332,6 +361,49 @@ export default function App() {
             Toca un retrato para ver su ficha completa y decidir si quieres jugarlo.
           </p>
 
+          {pregenConflictBanner && (
+            <div
+              role="alert"
+              style={{
+                background: '#fff3cd',
+                border: '2px solid #b45309',
+                color: '#78350f',
+                padding: '10px 12px',
+                marginBottom: '12px',
+                textAlign: 'left',
+                fontSize: '0.85rem',
+                lineHeight: 1.35,
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'flex-start',
+                gap: '10px',
+              }}
+            >
+              <div>
+                <strong style={{ display: 'block', fontFamily: 'var(--font-heading)', fontSize: '0.86rem', color: '#92400e', marginBottom: '2px' }}>
+                  PERSONAJE YA ELEGIDO EN LA PARTIDA
+                </strong>
+                {pregenConflictBanner}
+              </div>
+              <button
+                type="button"
+                aria-label="Cerrar aviso"
+                onClick={() => setPregenConflictBanner(null)}
+                style={{
+                  background: '#92400e',
+                  color: '#fff',
+                  border: 'none',
+                  padding: '2px 7px',
+                  fontWeight: 'bold',
+                  cursor: 'pointer',
+                  flexShrink: 0,
+                }}
+              >
+                ✕
+              </button>
+            </div>
+          )}
+
           {pregenGroups.map((group) => (
             <div key={group.source} style={{ marginTop: '8px', textAlign: 'left' }}>
               <div
@@ -355,62 +427,101 @@ export default function App() {
                   gap: '10px',
                 }}
               >
-                {group.items.map((p) => (
-                  <button
-                    key={p.id}
-                    type="button"
-                    className="clickable"
-                    onClick={() => setInspectedPregen(p)}
-                    style={{
-                      display: 'flex',
-                      flexDirection: 'column',
-                      alignItems: 'center',
-                      background: '#fff',
-                      border: '2px solid #111',
-                      padding: '8px 8px 10px',
-                      cursor: 'pointer',
-                      textAlign: 'center',
-                      gap: '6px',
-                      transition: 'transform 0.12s ease, box-shadow 0.12s ease',
-                    }}
-                  >
-                    <div
+                {group.items.map((p) => {
+                  const isTaken = takenPregenIds.includes(p.id);
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      disabled={isTaken}
+                      aria-disabled={isTaken}
+                      className={isTaken ? undefined : 'clickable'}
+                      onClick={() => {
+                        if (!isTaken) setInspectedPregen(p);
+                      }}
+                      title={isTaken ? `${p.name} ya ha sido elegido por otro jugador` : `Ver ficha de ${p.name}`}
                       style={{
-                        width: '100%',
-                        aspectRatio: '1 / 1',
-                        background: '#fff',
-                        border: '1px solid #ccc',
-                        overflow: 'hidden',
+                        position: 'relative',
                         display: 'flex',
+                        flexDirection: 'column',
                         alignItems: 'center',
-                        justifyContent: 'center',
+                        background: isTaken ? '#f3f4f6' : '#fff',
+                        border: isTaken ? '2px dashed #777' : '2px solid #111',
+                        padding: '8px 8px 10px',
+                        cursor: isTaken ? 'not-allowed' : 'pointer',
+                        textAlign: 'center',
+                        gap: '6px',
+                        opacity: isTaken ? 0.42 : 1,
+                        filter: isTaken ? 'grayscale(100%)' : 'none',
+                        transition: 'transform 0.12s ease, box-shadow 0.12s ease, opacity 0.15s ease',
                       }}
                     >
-                      <img
-                        src={p.portraitUrl}
-                        alt={`${p.name} — ${p.classLabel}`}
-                        style={{ width: '100%', height: '100%', objectFit: 'contain' }}
-                      />
-                    </div>
-                    <div style={{ fontFamily: 'var(--font-display)', fontSize: '1.1rem', color: '#000', lineHeight: 1.05, letterSpacing: '0.03em' }}>
-                      {p.name.toUpperCase()}
-                    </div>
-                    <div
-                      style={{
-                        width: '100%',
-                        background: '#000',
-                        color: '#fff',
-                        fontFamily: 'var(--font-display)',
-                        fontSize: '0.72rem',
-                        letterSpacing: '0.06em',
-                        textTransform: 'uppercase',
-                        padding: '2px 4px',
-                      }}
-                    >
-                      {p.classLabel}
-                    </div>
-                  </button>
-                ))}
+                      <div
+                        style={{
+                          position: 'relative',
+                          width: '100%',
+                          aspectRatio: '1 / 1',
+                          background: '#fff',
+                          border: '1px solid #ccc',
+                          overflow: 'hidden',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                        }}
+                      >
+                        <img
+                          src={p.portraitUrl}
+                          alt={`${p.name} — ${p.classLabel}`}
+                          style={{ width: '100%', height: '100%', objectFit: 'contain' }}
+                        />
+                        {isTaken && (
+                          <div
+                            style={{
+                              position: 'absolute',
+                              inset: 0,
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              background: 'rgba(255,255,255,0.45)',
+                            }}
+                          >
+                            <span
+                              style={{
+                                background: '#7f1d1d',
+                                color: '#fff',
+                                fontFamily: 'var(--font-display)',
+                                fontSize: '0.72rem',
+                                letterSpacing: '0.07em',
+                                padding: '3px 7px',
+                                border: '1.5px solid #000',
+                                transform: 'rotate(-8deg)',
+                              }}
+                            >
+                              YA ELEGIDO
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                      <div style={{ fontFamily: 'var(--font-display)', fontSize: '1.1rem', color: '#000', lineHeight: 1.05, letterSpacing: '0.03em' }}>
+                        {p.name.toUpperCase()}
+                      </div>
+                      <div
+                        style={{
+                          width: '100%',
+                          background: isTaken ? '#555' : '#000',
+                          color: '#fff',
+                          fontFamily: 'var(--font-display)',
+                          fontSize: '0.72rem',
+                          letterSpacing: '0.06em',
+                          textTransform: 'uppercase',
+                          padding: '2px 4px',
+                        }}
+                      >
+                        {isTaken ? `${p.classLabel} · EN USO` : p.classLabel}
+                      </div>
+                    </button>
+                  );
+                })}
               </div>
             </div>
           ))}
@@ -747,21 +858,23 @@ export default function App() {
                     <div style={{ display: 'flex', gap: '10px', justifyContent: 'center' }}>
                       <button
                         type="button"
-                        className="clickable"
+                        disabled={takenPregenIds.includes(inspectedPregen.id)}
+                        className={takenPregenIds.includes(inspectedPregen.id) ? undefined : 'clickable'}
                         style={{
                           flex: 1,
-                          background: '#000',
+                          background: takenPregenIds.includes(inspectedPregen.id) ? '#666' : '#000',
                           color: '#fff',
                           border: '2px solid #000',
                           fontFamily: 'var(--font-display)',
                           fontSize: '1rem',
                           letterSpacing: '0.06em',
                           padding: '9px 18px',
-                          cursor: 'pointer',
+                          cursor: takenPregenIds.includes(inspectedPregen.id) ? 'not-allowed' : 'pointer',
+                          opacity: takenPregenIds.includes(inspectedPregen.id) ? 0.55 : 1,
                         }}
                         onClick={() => handleConfirmPregen(inspectedPregen)}
                       >
-                        SÍ
+                        {takenPregenIds.includes(inspectedPregen.id) ? 'YA ELEGIDO' : 'SÍ'}
                       </button>
                       <button
                         type="button"

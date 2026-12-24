@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { DramaticBanner, type DramaticBannerData } from '../common/DramaticBanner';
 import {
   CLASS_INFO,
   OSE,
@@ -10,6 +11,7 @@ import {
   findSpellData,
   getClassMeta,
   getClassTitle,
+  getCombatantExplorationSpeed,
   getEffectiveAbilities,
   getItemCountInInventory,
   getLanguagesDb,
@@ -25,10 +27,13 @@ import {
   isTorchItem,
   parseCoinBundle,
   parseSpellDuration,
+  pickOptimalMeleeWeapon,
+  pickOptimalMissileWeapon,
   rollDiceFormula,
   stripAccents,
   syncLanguagesOnRuleChange,
 } from '../../data/oseRules';
+import { hydratePregenCharacter } from '../../data/pregents';
 import {
   OSE_2026_CLASSES,
   OSE_2026_CLASS_ORDER,
@@ -58,6 +63,7 @@ import type {
   PlannedAction,
   RaceId,
   RuleEdition,
+  SaveCode,
   SpellDefinition,
 } from '../../types/ose';
 import { BattlemapCanvas, type CroppedSnippetView } from '../battlemap/BattlemapCanvas';
@@ -65,6 +71,8 @@ import { HexD20Button } from '../common/HexD20Button';
 import { ThemeSettingsControls } from '../common/ThemeSettingsControls';
 import { CustomDialogModal, type CustomDialogConfig } from '../CustomDialogModal';
 import { DiceOverlay } from '../dice/DiceOverlay';
+import { getFootprintChebyshevFeet } from '../../utils/gridFootprint';
+import { getSaveCodeIndex, getSaveCodeLabel, getWisdomSaveMod } from '../../utils/aoeResolver';
 
 const PLAYER_STORAGE_KEY = 'ose_player_char_v2';
 const PLAYER_STORAGE_KEY_2026 = 'ose_player_char_2026_v1';
@@ -75,9 +83,12 @@ interface PlayerViewProps {
   initialRoom: string;
   edition: RuleEdition;
   devMode?: boolean;
+  autoConnectRoom?: string | null;
+  onAutoConnectConsumed?: () => void;
   onToggleDevMode?: () => void;
   onChangeEdition?: (ed: RuleEdition) => void;
-  onOpenPregenSelector?: () => void;
+  onOpenPregenSelector?: (takenPregenIds?: string[], activeRoomCode?: string | null) => void;
+  onPregenTakenConflict?: (info: { pregenId: string; charName: string; takenPregenIds: string[]; roomCode: string }) => void;
   onExitToHub: () => void;
 }
 
@@ -114,13 +125,24 @@ function getChipClass(val: number): string {
   return 'zero';
 }
 
+const LAST_DM_SNIPPET_KEY = 'ose_last_dm_snippet_v1';
+const LAST_EXPLORATION_MAP_KEY = 'ose_last_exploration_map_v1';
+
+function getSnippetKey(sn: CroppedSnippetView | null | undefined): string {
+  if (!sn?.dataUrl) return '';
+  return `${sn.cropOffsetX}:${sn.cropOffsetY}:${sn.cropWidth}x${sn.cropHeight}:${sn.dataUrl.length}:${sn.dataUrl.slice(-32)}`;
+}
+
 export const PlayerView: React.FC<PlayerViewProps> = ({
   initialRoom,
   edition,
   devMode = false,
+  autoConnectRoom = null,
+  onAutoConnectConsumed,
   onToggleDevMode,
   onChangeEdition,
   onOpenPregenSelector,
+  onPregenTakenConflict,
   onExitToHub,
 }) => {
   const storageKey = edition === '2026' ? PLAYER_STORAGE_KEY_2026 : PLAYER_STORAGE_KEY;
@@ -128,7 +150,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
     try {
       const raw = localStorage.getItem(storageKey);
       if (raw) {
-        return { ...createDefaultCharacter(edition), ...JSON.parse(raw), edition };
+        return hydratePregenCharacter({ ...createDefaultCharacter(edition), ...JSON.parse(raw), edition });
       }
     } catch {
       // ignore
@@ -159,28 +181,58 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
   const [useRetreatBonus, setUseRetreatBonus] = useState<boolean>(false);
 
   // Selected weapons for sheet rolls & tactical combat
-  const [selectedMeleeName, setSelectedMeleeName] = useState<string>('Desarmado (1d2)');
-  const [selectedMissileName, setSelectedMissileName] = useState<string>('');
+  const [selectedMeleeName, setSelectedMeleeName] = useState<string>(char.selectedMeleeName || '');
+  const [selectedMissileName, setSelectedMissileName] = useState<string>(char.selectedMissileName || '');
   const [selectedArmorFilter, setSelectedArmorFilter] = useState<string>(char.selectedArmorName || 'none');
 
   // P2P Multiplayer State
   const clientRef = useRef<OSEP2PClient | null>(null);
-  const [myPeerId] = useState<string>(() => {
-    let pid = localStorage.getItem(PLAYER_PEER_ID_KEY);
+  const persistentClientIdRef = useRef<string>('');
+  const [myPeerId, setMyPeerId] = useState<string>(() => {
+    let pid = '';
+    try {
+      pid = localStorage.getItem(PLAYER_PEER_ID_KEY) || sessionStorage.getItem(PLAYER_PEER_ID_KEY) || '';
+    } catch {
+      try {
+        pid = sessionStorage.getItem(PLAYER_PEER_ID_KEY) || '';
+      } catch {
+        pid = '';
+      }
+    }
     if (!pid) {
       pid = `pj_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
-      localStorage.setItem(PLAYER_PEER_ID_KEY, pid);
     }
+    try {
+      localStorage.setItem(PLAYER_PEER_ID_KEY, pid);
+    } catch {
+      // ignore
+    }
+    try {
+      sessionStorage.setItem(PLAYER_PEER_ID_KEY, pid);
+    } catch {
+      // ignore
+    }
+    persistentClientIdRef.current = pid;
     return pid;
   });
-  const [roomCode, setRoomCode] = useState<string>(initialRoom);
+  if (!persistentClientIdRef.current) {
+    persistentClientIdRef.current = myPeerId;
+  }
+  const [roomCode, setRoomCode] = useState<string>(autoConnectRoom || initialRoom);
   const [connStatus, setConnStatus] = useState<'disconnected' | 'connecting' | 'connected' | 'local_connected' | 'error'>('disconnected');
+  const [connStatusDetail, setConnStatusDetail] = useState<string>('');
+  const [takenPregensFromDm, setTakenPregensFromDm] = useState<{ pregenId: string; peerId: string }[]>([]);
   const simRef = useRef<PlayerDevSimulator | null>(null);
   const simStartedRef = useRef<boolean>(false);
+  const preSimHpRef = useRef<number | null>(null);
+  const latestMyCombatantRef = useRef<Combatant | null>(null);
+  const lastOpenedDeclRoundRef = useRef<number>(0);
   const [simActive, setSimActive] = useState<boolean>(false);
   const [simStatus, setSimStatus] = useState<SimStatusSnapshot | null>(null);
   const [simLogOpen, setSimLogOpen] = useState<boolean>(false);
   const [combatActive, setCombatActive] = useState<boolean>(false);
+  const combatActiveRef = useRef<boolean>(false);
+  combatActiveRef.current = combatActive;
   const [combatPhase, setCombatPhase] = useState<CombatPhase>('idle');
   const [roundNumber, setRoundNumber] = useState<number>(1);
   const lastSyncedRoundRef = useRef<number>(1);
@@ -193,7 +245,40 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
   const [partyPeers, setPartyPeers] = useState<{ peerId: string; name: string }[]>([]);
   const [gridCalibration, setGridCalibration] = useState<GridCalibration>(DEFAULT_CAL);
   const [snippet, setSnippet] = useState<CroppedSnippetView | null>(null);
-  const [explorationMap, setExplorationMap] = useState<{ title: string; url: string } | null>(null);
+  const [lastDmSnippet, setLastDmSnippet] = useState<CroppedSnippetView | null>(() => {
+    try {
+      const raw = localStorage.getItem(LAST_DM_SNIPPET_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as CroppedSnippetView;
+        if (parsed && typeof parsed.dataUrl === 'string' && parsed.dataUrl.length > 0) {
+          return parsed;
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return null;
+  });
+  const [lastExplorationMap, setLastExplorationMap] = useState<{ title: string; url: string } | null>(() => {
+    try {
+      const raw = localStorage.getItem(LAST_EXPLORATION_MAP_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as { title?: string; url?: string };
+        if (parsed && typeof parsed.url === 'string' && parsed.url.length > 0) {
+          return { title: parsed.title || 'PLANO DE LA ZONA', url: parsed.url };
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return null;
+  });
+  const [cropViewerOpen, setCropViewerOpen] = useState<boolean>(false);
+  const [activeCropKind, setActiveCropKind] = useState<'snippet' | 'exploration' | null>(null);
+  const [combatMapDismissed, setCombatMapDismissed] = useState<boolean>(false);
+  const [playerHpVisibility, setPlayerHpVisibility] = useState<'self' | 'party'>('party');
+  const lastSnippetKeyRef = useRef<string>(getSnippetKey(lastDmSnippet));
+  const prevCombatActiveRef = useRef<boolean>(false);
 
   // Combat interaction state
   const [selectedTargetId, setSelectedTargetId] = useState<string | null>(null);
@@ -214,6 +299,9 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
   const [pendingDeclSpell, setPendingDeclSpell] = useState<{ spellName: string; targetMode: 'ally' | 'enemy' } | null>(null);
   const [initBanner, setInitBanner] = useState<{ win: boolean; title: string; rolls: string; desc: string } | null>(null);
   const [turnBanner, setTurnBanner] = useState<{ side: 'pcs' | 'monsters'; text: string } | null>(null);
+  const [dramaticBanner, setDramaticBanner] = useState<DramaticBannerData | null>(null);
+  const dramaticQueueRef = useRef<DramaticBannerData[]>([]);
+  const dramaticTimerRef = useRef<number | null>(null);
   const [showShopModal, setShowShopModal] = useState(false);
   const [spellModalTarget, setSpellModalTarget] = useState<{ school: 'clerigo' | 'mago' | 'druida' | 'ilusionista'; level: number } | null>(null);
   const [spellInfoModal, setSpellInfoModal] = useState<SpellDefinition | null>(null);
@@ -244,12 +332,10 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
   const [forcedStatus, setForcedStatus] = useState<{ kind: 'paralyzed' | 'petrified'; text: string } | null>(null);
   const [deadDismissed, setDeadDismissed] = useState<boolean>(false);
   const [transferCoinType, setTransferCoinType] = useState<keyof CharacterState['coins']>('mo');
-  const [showGroundModal, setShowGroundModal] = useState(false);
   const [lootCorpseModal, setLootCorpseModal] = useState<{
     corpseId: string;
     corpseName: string;
-    items: string[];
-    picked: Record<string, boolean>;
+    items: { name: string; weight: number; checked: boolean }[];
   } | null>(null);
   const [spellTargetPrompt, setSpellTargetPrompt] = useState<{
     spellDef: SpellDefinition;
@@ -265,6 +351,15 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
   } | null>(null);
   const [wizHpDieInput, setWizHpDieInput] = useState<number>(Math.max(1, Math.min(8, char.maxHp)));
   const [showBackgroundModal, setShowBackgroundModal] = useState(false);
+  const [pendingSavePrompt, setPendingSavePrompt] = useState<{
+    promptId: string;
+    combatantId: string;
+    title: string;
+    sourceName: string;
+    summary: string;
+    saveType: SaveCode;
+    saveMod: number;
+  } | null>(null);
 
   const importInputRef = useRef<HTMLInputElement | null>(null);
   const portraitInputRef = useRef<HTMLInputElement | null>(null);
@@ -353,13 +448,15 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
     try {
       const raw = localStorage.getItem(storageKey);
       if (raw) {
-        const parsed: CharacterState = { ...createDefaultCharacter(edition), ...JSON.parse(raw), edition };
+        const parsed: CharacterState = hydratePregenCharacter({ ...createDefaultCharacter(edition), ...JSON.parse(raw), edition });
         const locked = Boolean(parsed.statsLocked ?? parsed.wizardCompleted);
         setChar(parsed);
         setStatsLocked(locked);
         setLevelLocked(!locked);
         setWizStep(parsed.wizardCompleted ? -1 : 0);
         setSelectedArmorFilter(parsed.selectedArmorName || 'none');
+        setSelectedMeleeName(parsed.selectedMeleeName || '');
+        setSelectedMissileName(parsed.selectedMissileName || '');
       } else {
         const def = createDefaultCharacter(edition);
         setChar(def);
@@ -367,6 +464,8 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
         setLevelLocked(true);
         setWizStep(0);
         setSelectedArmorFilter('none');
+        setSelectedMeleeName('');
+        setSelectedMissileName('');
       }
     } catch {
       const def = createDefaultCharacter(edition);
@@ -404,14 +503,24 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
     [char.maxHp, accBonuses.hpMult, accBonuses.hpBonus]
   );
 
-  const activeMeleeWeapon = useMemo(
-    () => weaponsInfo.melee.find((w) => w.name === selectedMeleeName) || weaponsInfo.melee[0],
-    [weaponsInfo.melee, selectedMeleeName]
-  );
-  const activeMissileWeapon = useMemo(
-    () => weaponsInfo.missile.find((w) => w.name === selectedMissileName) || weaponsInfo.missile[0] || null,
-    [weaponsInfo.missile, selectedMissileName]
-  );
+  const activeMeleeWeapon = useMemo(() => {
+    if (selectedMeleeName) {
+      if (selectedMeleeName === 'Desarmado (1d2)' && char.selectedMeleeName !== 'Desarmado (1d2)') {
+        return pickOptimalMeleeWeapon(weaponsInfo.melee) || weaponsInfo.melee[0];
+      }
+      const found = weaponsInfo.melee.find((w) => w.name === selectedMeleeName);
+      if (found) return found;
+    }
+    return pickOptimalMeleeWeapon(weaponsInfo.melee) || weaponsInfo.melee[0];
+  }, [weaponsInfo.melee, selectedMeleeName, char.selectedMeleeName]);
+
+  const activeMissileWeapon = useMemo(() => {
+    if (selectedMissileName) {
+      const found = weaponsInfo.missile.find((w) => w.name === selectedMissileName);
+      if (found) return found;
+    }
+    return pickOptimalMissileWeapon(weaponsInfo.missile, char.equipment) || weaponsInfo.missile[0] || null;
+  }, [weaponsInfo.missile, selectedMissileName, char.equipment]);
 
   // Keep selected weapon names synchronized when items are added/exhausted/thrown
   useEffect(() => {
@@ -437,11 +546,14 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
   useEffect(() => {
     if (isNoArmorClass && selectedArmorFilter !== 'none') {
       setSelectedArmorFilter('none');
+      setChar((p) => (p.selectedArmorName === 'none' ? p : { ...p, selectedArmorName: 'none' }));
     } else if (isLeatherOnlyClass) {
       const curObj = acInfo.detectedArmors.find((a) => a.name === selectedArmorFilter);
       if (selectedArmorFilter !== 'none' && (!curObj || !curObj.isLeather)) {
         const leather = acInfo.detectedArmors.find((a) => a.isLeather);
-        setSelectedArmorFilter(leather ? leather.name : 'none');
+        const nextArmor = leather ? leather.name : 'none';
+        setSelectedArmorFilter(nextArmor);
+        setChar((p) => (p.selectedArmorName === nextArmor ? p : { ...p, selectedArmorName: nextArmor }));
       }
     }
   }, [isNoArmorClass, isLeatherOnlyClass, acInfo.detectedArmors, selectedArmorFilter]);
@@ -463,8 +575,11 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
   );
 
   const myCombatant = useMemo(
-    () => combatants.find((c) => c.peerId === myPeerId) || null,
-    [combatants, myPeerId]
+    () =>
+      combatants.find(
+        (c) => (myPeerId && c.peerId === myPeerId) || (c.isPc && c.name === char.name)
+      ) || null,
+    [combatants, myPeerId, char.name]
   );
 
   const isConnected = connStatus === 'connected' || connStatus === 'local_connected';
@@ -486,12 +601,35 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
     }
   }, [settings]);
 
+  useEffect(() => {
+    try {
+      if (lastDmSnippet?.dataUrl) {
+        localStorage.setItem(LAST_DM_SNIPPET_KEY, JSON.stringify(lastDmSnippet));
+      }
+    } catch {
+      // ignore quota errors on very large map images
+    }
+  }, [lastDmSnippet]);
+
+  useEffect(() => {
+    try {
+      if (lastExplorationMap?.url) {
+        localStorage.setItem(LAST_EXPLORATION_MAP_KEY, JSON.stringify(lastExplorationMap));
+      }
+    } catch {
+      // ignore quota errors on very large map images
+    }
+  }, [lastExplorationMap]);
+
+  const hasEscapedScene = Boolean(myCombatant?.hasFled);
+  const effectiveCombatActive = combatActive && !hasEscapedScene;
+
   // Body combat class toggle
   useEffect(() => {
-    if (combatActive) document.body.classList.add('combat-mode-active');
+    if (effectiveCombatActive) document.body.classList.add('combat-mode-active');
     else document.body.classList.remove('combat-mode-active');
     return () => document.body.classList.remove('combat-mode-active');
-  }, [combatActive]);
+  }, [effectiveCombatActive]);
 
   // Sync character updates to connected DM
   const charRef = useRef(char);
@@ -506,6 +644,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
     const cbt = OSE.gCombat(c.charClass, c.level, edition);
     const sv = OSE.gSave(c.charClass, c.level, edition, r, eff.con);
     return {
+      clientPersistentId: persistentClientIdRef.current || myPeerId,
       charSnapshot: { ...c, selectedArmorName: selectedArmorFilter },
       computed: {
         acAsc: ac.acAsc,
@@ -514,6 +653,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
         ba: cbt.b,
         saves: `M${sv[0]} V${sv[1]} P${sv[2]} A${sv[3]} H${sv[4]}`,
         speedFeet: enc.encounterFt,
+        explorationSpeedFeet: enc.explorationFt,
         shieldBonus: ac.shieldApplied,
         weightMo: enc.totalWeightMo,
         initDexMod: initDexMod ? OSE.gM(eff.des) : 0,
@@ -527,6 +667,33 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
       return;
     }
     clientRef.current?.send(env);
+  };
+
+  const showNextDramaticBanner = () => {
+    if (dramaticTimerRef.current !== null) {
+      window.clearTimeout(dramaticTimerRef.current);
+      dramaticTimerRef.current = null;
+    }
+    const next = dramaticQueueRef.current.shift() || null;
+    setDramaticBanner(next);
+    if (next) {
+      const ms = next.durationMs ?? (next.kind === 'victory' || next.kind === 'tpk' ? 3800 : 2500);
+      dramaticTimerRef.current = window.setTimeout(() => {
+        dramaticTimerRef.current = null;
+        showNextDramaticBanner();
+      }, ms + 60);
+    }
+  };
+
+  const enqueueDramaticBanner = (banner: Omit<DramaticBannerData, 'id'>) => {
+    const full: DramaticBannerData = {
+      id: `db_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      ...banner,
+    };
+    dramaticQueueRef.current.push(full);
+    if (dramaticTimerRef.current === null) {
+      showNextDramaticBanner();
+    }
   };
 
   useEffect(() => {
@@ -554,15 +721,37 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
             setRoundIsSimultaneous(Boolean(p.roundIsSimultaneous));
             setActiveSide(p.activeSide || null);
             setActiveActorId(p.activeActorId || null);
-            setCombatants(p.combatants || []);
+            const syncedList: Combatant[] = Array.isArray(p.combatants) ? p.combatants : [];
+            latestMyCombatantRef.current =
+              syncedList.find(
+                (c) => (myPeerId && c.peerId === myPeerId) || (c.isPc && c.name === charRef.current.name)
+              ) || null;
+            setCombatants(syncedList);
             setGroundItems(p.groundItems || []);
             setPartyPeers(p.partyList || []);
+            if (Array.isArray(p.takenPregens)) setTakenPregensFromDm(p.takenPregens);
             if (p.houseRules2026) setHouseRules2026(p.houseRules2026);
             if (p.edition && p.edition !== edition && onChangeEdition) {
               onChangeEdition(p.edition);
             }
             if (p.gridCalibration) setGridCalibration(p.gridCalibration);
-            if ('snippet' in p) setSnippet(p.snippet || null);
+            if (p.playerHpVisibility === 'self' || p.playerHpVisibility === 'party') {
+              setPlayerHpVisibility(p.playerHpVisibility);
+            }
+            if ('snippet' in p) {
+              const incomingSnippet = (p.snippet as CroppedSnippetView | null) || null;
+              setSnippet(incomingSnippet);
+              if (incomingSnippet?.dataUrl) {
+                const key = getSnippetKey(incomingSnippet);
+                setLastDmSnippet(incomingSnippet);
+                if (key !== lastSnippetKeyRef.current) {
+                  lastSnippetKeyRef.current = key;
+                  setActiveCropKind('snippet');
+                  setCropViewerOpen(false);
+                  setCombatMapDismissed(false);
+                }
+              }
+            }
             if (p.masterClock) setClock(p.masterClock);
             if (roundChanged && p.phase === 'declaration') {
               setDeclaredIntent(null);
@@ -578,8 +767,24 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                 setPlannedTacticalAction(null);
               }
             }
-            if (p.phase === 'idle') {
+            const curSyncedMe = latestMyCombatantRef.current;
+            const meAliveForDecl =
+              !curSyncedMe?.hasFled &&
+              !curSyncedMe?.isDead &&
+              (curSyncedMe ? curSyncedMe.hp > 0 : charRef.current.hp > 0);
+            if (
+              Boolean(p.combatActive) &&
+              p.phase === 'declaration' &&
+              meAliveForDecl &&
+              lastOpenedDeclRoundRef.current !== nextRound
+            ) {
+              lastOpenedDeclRoundRef.current = nextRound;
+              setShowPrepSpellModal(false);
+              setShowIntentModal(true);
+            }
+            if (!p.combatActive || p.phase === 'idle') {
               lastSyncedRoundRef.current = 1;
+              lastOpenedDeclRoundRef.current = 0;
               setRoundNumber(1);
               setIsFreeSurpriseRound(false);
               setRoundIsSimultaneous(false);
@@ -591,6 +796,10 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
             break;
           }
           case 'OPEN_DECLARATION_MODAL': {
+            const curMe = latestMyCombatantRef.current;
+            if (curMe?.hasFled || curMe?.isDead) break;
+            const targetRound = typeof p.round === 'number' ? p.round : lastSyncedRoundRef.current;
+            lastOpenedDeclRoundRef.current = targetRound;
             if (typeof p.round === 'number') {
               lastSyncedRoundRef.current = p.round;
               setRoundNumber(p.round);
@@ -615,7 +824,18 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
           }
           case 'TURN_BANNER': {
             setTurnBanner({ side: p.side || 'pcs', text: p.text || 'TURNO' });
-            window.setTimeout(() => setTurnBanner(null), 2100);
+            window.setTimeout(() => setTurnBanner(null), 2200);
+            break;
+          }
+          case 'DRAMATIC_BANNER': {
+            if (p && p.kind && p.title) {
+              enqueueDramaticBanner({
+                kind: p.kind,
+                title: String(p.title),
+                subtitle: p.subtitle ? String(p.subtitle) : undefined,
+                durationMs: typeof p.durationMs === 'number' ? p.durationMs : undefined,
+              });
+            }
             break;
           }
           case 'NARRATIVE_ROLL': {
@@ -692,6 +912,32 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
             }
             break;
           }
+          case 'DM_APPLY_SHEET_EDIT': {
+            const patch = p.patch as Partial<CharacterState> | undefined;
+            if (patch && typeof patch === 'object') {
+              setChar((prev) => {
+                const next: CharacterState = {
+                  ...prev,
+                  ...patch,
+                  abilities: patch.abilities ? { ...prev.abilities, ...patch.abilities } : prev.abilities,
+                  coins: patch.coins ? { ...prev.coins, ...patch.coins } : prev.coins,
+                  equipment: Array.isArray(patch.equipment) ? patch.equipment : prev.equipment,
+                  spells: Array.isArray(patch.spells) ? patch.spells : prev.spells,
+                  hpHistory: patch.hpHistory ? { ...prev.hpHistory, ...patch.hpHistory } : prev.hpHistory,
+                };
+                if (next.hp > 0) setDeadDismissed(false);
+                return next;
+              });
+              if (!p.silent) {
+                setDialog({
+                  title: 'FICHA ACTUALIZADA POR EL ÁRBITRO',
+                  message: String(p.message || 'El Árbitro ha actualizado los datos de tu ficha.'),
+                  mode: 'alert',
+                });
+              }
+            }
+            break;
+          }
           case 'TIME_SYNC': {
             if (p.masterClock) setClock(p.masterClock);
             if (p.advanceByTurns) {
@@ -700,7 +946,47 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
             break;
           }
           case 'FORCE_SLEEP': {
-            setSleepLockTurns(Number(p.turns) || 1);
+            setSleepLockTurns(Math.max(0, Number(p.turns) || 0));
+            break;
+          }
+          case 'SAVE_PROMPT': {
+            if (p.promptId && p.combatantId) {
+              setPendingSavePrompt({
+                promptId: String(p.promptId),
+                combatantId: String(p.combatantId),
+                title: String(p.title || 'TIRADA DE SALVACIÓN'),
+                sourceName: String(p.sourceName || 'Efecto en combate'),
+                summary: String(p.summary || ''),
+                saveType: (p.saveType as SaveCode) || 'H',
+                saveMod: Number(p.saveMod) || 0,
+              });
+            }
+            break;
+          }
+          case 'SAVE_PROMPT_CANCEL': {
+            setPendingSavePrompt((prev) =>
+              !prev || !p.promptId || prev.promptId === p.promptId ? null : prev
+            );
+            break;
+          }
+          case 'APPLY_EFFECT': {
+            if (p.name) {
+              const newEff: ActiveEffect = {
+                id: `eff_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                name: String(p.name),
+                ac: Number(p.ac) || 0,
+                atk: Number(p.atk) || 0,
+                dmg: Number(p.dmg) || 0,
+                save: Number(p.save) || 0,
+                type: (p.type as 'buff' | 'debuff') || 'debuff',
+                duration: p.duration !== undefined && p.duration !== null ? Number(p.duration) : null,
+                unit: p.unit === 'turns' ? 'turns' : 'rounds',
+              };
+              setChar((prev) => ({
+                ...prev,
+                activeEffects: [...prev.activeEffects.filter((e) => e.name !== newEff.name), newEff],
+              }));
+            }
             break;
           }
           case 'SESSION_PAUSE': {
@@ -779,6 +1065,21 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
             setChar((prev) => ({ ...prev, hp: 0 }));
             break;
           }
+          case 'PC_FLED': {
+            setCombatMapDismissed(true);
+            setShowIntentModal(false);
+            setDeclaredIntent(null);
+            setPlannedTacticalAction(null);
+            setHasConfirmedTurn(false);
+            setSelectedTargetId(null);
+            enqueueDramaticBanner({
+              kind: 'victory',
+              title: '¡HAS HUIDO!',
+              subtitle: 'Has logrado escapar con vida de la escena del combate.',
+              durationMs: 3200,
+            });
+            break;
+          }
           case 'PC_REVIVED': {
             setDeadDismissed(false);
             setForcedStatus(null);
@@ -796,8 +1097,29 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
             }
             break;
           }
+          case 'SYNC_SNIPPET': {
+            const incomingSnippet = (p.snippet as CroppedSnippetView | null) || null;
+            setSnippet(incomingSnippet);
+            if (incomingSnippet?.dataUrl) {
+              const key = getSnippetKey(incomingSnippet);
+              setLastDmSnippet(incomingSnippet);
+              if (key !== lastSnippetKeyRef.current) {
+                lastSnippetKeyRef.current = key;
+                setActiveCropKind('snippet');
+                setCropViewerOpen(false);
+                setCombatMapDismissed(false);
+              }
+            } else if (!combatActiveRef.current) {
+              setCropViewerOpen(false);
+            }
+            break;
+          }
           case 'MAP_EXPLORATION_VIEW': {
-            if (p.dataUrl) setExplorationMap({ title: p.title || 'PLANO DE LA ZONA', url: p.dataUrl });
+            if (p.dataUrl) {
+              setLastExplorationMap({ title: p.title || 'PLANO DE LA ZONA', url: p.dataUrl });
+              setActiveCropKind('exploration');
+              setCropViewerOpen(true);
+            }
             break;
           }
           case 'KICK': {
@@ -808,6 +1130,35 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
             setDialog({ title: 'DESCONECTADO', message: p.reason || 'El Árbitro ha cerrado tu conexión.', mode: 'alert' });
             break;
           }
+          case 'PREGEN_TAKEN_REJECT': {
+            clientRef.current?.destroy();
+            clientRef.current = null;
+            setConnStatus('disconnected');
+            setCombatActive(false);
+            const rejectedId = String(p.pregenId || '');
+            const rejectedName = String(p.charName || charRef.current.name || 'este personaje');
+            const takenList = Array.isArray(p.takenPregenIds)
+              ? p.takenPregenIds.map(String)
+              : rejectedId
+                ? [rejectedId]
+                : [];
+            const targetRoom = String(p.roomCode || roomCode);
+            if (onPregenTakenConflict) {
+              onPregenTakenConflict({
+                pregenId: rejectedId,
+                charName: rejectedName,
+                takenPregenIds: takenList,
+                roomCode: targetRoom,
+              });
+            } else {
+              setDialog({
+                title: 'PERSONAJE YA ELEGIDO',
+                message: `Otro jugador ya ha sincronizado con ${rejectedName} en la sala ${targetRoom}. Elige otro personaje distinto.`,
+                mode: 'alert',
+              });
+            }
+            break;
+          }
         }
   };
 
@@ -816,24 +1167,68 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
       clientRef.current.destroy();
       clientRef.current = null;
     }
+    const curChar = charRef.current;
+    if (!simActive) {
+      preSimHpRef.current = curChar.hp > 0 ? curChar.hp : Math.max(1, curChar.maxHp || 1);
+    }
+    const isRestart = simActive || curChar.hp <= 0;
+    const restoredHp = isRestart
+      ? Math.max(1, preSimHpRef.current || curChar.maxHp || 1)
+      : curChar.hp;
+    const simChar: CharacterState = {
+      ...curChar,
+      hp: restoredHp,
+      edition,
+      selectedArmorName: selectedArmorFilter,
+    };
+    charRef.current = simChar;
+    if (curChar.hp !== restoredHp) {
+      setChar((prev) => ({ ...prev, hp: restoredHp }));
+    }
     if (!simRef.current) {
       simRef.current = new PlayerDevSimulator(
         myPeerId,
         edition,
-        (env) => handleHostMessage(env),
+        (env) => handleHostMessageRef.current(env),
         (snap) => setSimStatus(snap)
       );
     } else {
       simRef.current.setEdition(edition);
     }
+    simRef.current.setDeathsDoor(Boolean(houseRules2026.deathsDoor));
+    if (dramaticTimerRef.current !== null) {
+      window.clearTimeout(dramaticTimerRef.current);
+      dramaticTimerRef.current = null;
+    }
+    dramaticQueueRef.current = [];
+    setDramaticBanner(null);
+    setDiceNarrative(null);
+    setInitBanner(null);
+    setTurnBanner(null);
+    setDialog(null);
+    setLootCorpseModal(null);
+    setCombatMapDismissed(false);
+    setShowIntentModal(false);
+    setDeclaredIntent(null);
+    setPlannedTacticalAction(null);
+    setHasConfirmedTurn(false);
+    setSelectedTargetId(null);
     setSimActive(true);
     setConnStatus('local_connected');
     setDeadDismissed(false);
     setForcedStatus(null);
-    simRef.current.start({ ...charRef.current, edition, selectedArmorName: selectedArmorFilter }, preset);
+    setPausedByDm(null);
+    latestMyCombatantRef.current = null;
+    simRef.current.start(simChar, preset);
   };
 
   const stopDevSimulation = () => {
+    const savedHp = preSimHpRef.current;
+    preSimHpRef.current = null;
+    if (charRef.current.hp <= 0 && savedHp && savedHp > 0) {
+      setChar((prev) => ({ ...prev, hp: savedHp }));
+    }
+    latestMyCombatantRef.current = null;
     setSimActive(false);
     setSimStatus(null);
     setSimLogOpen(false);
@@ -847,7 +1242,30 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
     setPlannedTacticalAction(null);
     setHasConfirmedTurn(false);
     setSelectedTargetId(null);
+    setDeadDismissed(false);
+    setForcedStatus(null);
   };
+
+  const buildNetworkPayloadRef = useRef(buildNetworkPayload);
+  buildNetworkPayloadRef.current = buildNetworkPayload;
+  const handleHostMessageRef = useRef(handleHostMessage);
+  handleHostMessageRef.current = handleHostMessage;
+
+  useEffect(() => {
+    const wasActive = prevCombatActiveRef.current;
+    prevCombatActiveRef.current = combatActive;
+    if (wasActive && !combatActive && !combatMapDismissed && !snippet?.dataUrl && lastDmSnippet?.dataUrl) {
+      // Combat ended without an active map crop on board: keep the last DM snippet crop visible until closed
+      setActiveCropKind('snippet');
+      setCropViewerOpen(true);
+    }
+    if (!wasActive && combatActive) {
+      setCombatMapDismissed(false);
+      if (activeCropKind === 'snippet') {
+        setCropViewerOpen(false);
+      }
+    }
+  }, [combatActive, combatMapDismissed, snippet?.dataUrl, lastDmSnippet, activeCropKind]);
 
   const connectToRoom = (targetRoom: string) => {
     if (simActive) {
@@ -859,21 +1277,51 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
     }
     const cleanRoom = targetRoom.trim() || 'MESA-OSE-01';
     setRoomCode(cleanRoom);
-    const client = new OSEP2PClient(cleanRoom, myPeerId, {
-      onStatusChange: (status) => {
+    setSnippet(null);
+    setCombatActive(false);
+    setCombatPhase('idle');
+    setCombatants([]);
+    setGroundItems([]);
+    setCombatMapDismissed(false);
+    setCropViewerOpen(false);
+    lastSnippetKeyRef.current = '';
+    lastOpenedDeclRoundRef.current = 0;
+    latestMyCombatantRef.current = null;
+    setConnStatusDetail(`Conectando con mesa ${cleanRoom}...`);
+    const client = new OSEP2PClient(cleanRoom, persistentClientIdRef.current || myPeerId, {
+      onStatusChange: (status, detail) => {
         setConnStatus(status);
+        if (detail !== undefined) setConnStatusDetail(detail);
       },
-      onOpen: () => {
-        client.send({ type: 'PLAYER_REGISTER', payload: buildNetworkPayload() });
+      onOpen: (actualPeerId) => {
+        if (actualPeerId) setMyPeerId(actualPeerId);
+        client.send({
+          type: 'PLAYER_REGISTER',
+          payload: {
+            ...buildNetworkPayloadRef.current(),
+            clientPersistentId: persistentClientIdRef.current || myPeerId,
+          },
+        });
       },
       onClose: () => {
+        // Mark disconnected for visual indicator, but keep local combat/crop state during transient mobile drops
         setConnStatus('disconnected');
-        setCombatActive(false);
+        setConnStatusDetail('Conexión perdida, reintentando...');
       },
-      onMessage: (env) => handleHostMessage(env),
+      onMessage: (env) => handleHostMessageRef.current(env),
     });
     clientRef.current = client;
   };
+
+  const autoConnectRanRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!devMode && autoConnectRoom && autoConnectRanRef.current !== autoConnectRoom) {
+      autoConnectRanRef.current = autoConnectRoom;
+      connectToRoom(autoConnectRoom);
+      onAutoConnectConsumed?.();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoConnectRoom, devMode]);
 
   useEffect(() => {
     if (devMode && wizStep === -1 && !simStartedRef.current && !clientRef.current) {
@@ -1411,7 +1859,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
   // COMBAT PLAYER INTERACTIONS
   // =========================================================================
   const isMySideTurn = Boolean(
-    combatActive &&
+    effectiveCombatActive &&
       myCombatant &&
       !myCombatant.isDead &&
       !myCombatant.isAsleep &&
@@ -1425,6 +1873,18 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
     isMySideTurn &&
       !hasConfirmedTurn &&
       (!declaredIntent || declaredIntent.type === 'attack' || declaredIntent.type === 'retreat' || declaredIntent.type === 'flee')
+  );
+
+  const canMoveFreelyOutOfCombat = Boolean(
+    !effectiveCombatActive &&
+      !hasEscapedScene &&
+      myCombatant &&
+      !myCombatant.isDead &&
+      !myCombatant.hasFled &&
+      myCombatant.hp > 0 &&
+      !myCombatant.isAsleep &&
+      !myCombatant.isParalyzed &&
+      !myCombatant.isPetrified
   );
 
   const isAutoDeclaredAction = declaredIntent?.type === 'turn_undead' || declaredIntent?.type === 'spell';
@@ -1513,62 +1973,38 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
 
   const promptLootCorpse = (corpse: Combatant) => {
     if (!simActive && (!isConnected || !clientRef.current)) return;
-    if (combatActive && myCombatant) {
+    if (corpse.isPc || !corpse.isDead || corpse.isFleeing || corpse.hasFled) return;
+    if (myCombatant) {
       if (myCombatant.isDead || myCombatant.hp <= 0) {
         setDialog({ title: 'PERSONAJE ABATIDO', message: 'No puedes saquear mientras estés abatido.', mode: 'alert' });
         return;
       }
-      const livingEnemiesCount = combatants.filter((c) => !c.isPc && c.hp > 0 && !c.isDead && !c.isFleeing).length;
-      if (livingEnemiesCount > 0 && activeSide !== 'pcs' && !roundIsSimultaneous) {
-        setDialog({ title: 'NO ES TU TURNO', message: 'Solo puedes saquear cadáveres durante el turno de los aventureros en combate.', mode: 'alert' });
-        return;
+      if (effectiveCombatActive) {
+        const livingEnemiesCount = combatants.filter((c) => !c.isPc && c.hp > 0 && !c.isDead && !c.isFleeing && !c.hasFled).length;
+        if (livingEnemiesCount > 0 && activeSide !== 'pcs' && !roundIsSimultaneous) {
+          setDialog({ title: 'NO ES TU TURNO', message: 'Solo puedes saquear cadáveres durante el turno de los aventureros en combate.', mode: 'alert' });
+          return;
+        }
+        if (hasConfirmedTurn || myCombatant.hasActed) {
+          setDialog({ title: 'ACCIÓN YA REALIZADA', message: 'Ya has realizado o confirmado tu acción en este asalto. Saquear un cadáver consume todo tu turno de combate.', mode: 'alert' });
+          return;
+        }
       }
-      if (hasConfirmedTurn || myCombatant.hasActed) {
-        setDialog({ title: 'ACCIÓN YA REALIZADA', message: 'Ya has realizado o confirmado tu acción en este asalto. Saquear un cadáver consume todo tu turno de combate.', mode: 'alert' });
-        return;
-      }
-      const cw = Math.max(12, gridCalibration.cellWidthPx || 40);
-      const ch = Math.max(12, gridCalibration.lockAspect ? cw : gridCalibration.cellHeightPx || cw);
-      const feet = Math.round(Math.max(Math.abs(myCombatant.x - corpse.x) / cw, Math.abs(myCombatant.y - corpse.y) / ch) * (gridCalibration.scaleFeet || 10));
-      const lootRange = Math.max(10, (gridCalibration.scaleFeet || 10) * 1.5);
+      const feet = getFootprintChebyshevFeet(myCombatant, corpse, gridCalibration);
+      const lootRange = Math.max(5, gridCalibration.scaleFeet || 10);
       if (feet > lootRange) {
-        setDialog({ title: 'DEMASIADO LEJOS', message: `Estás a ${feet}’ de ${corpse.name}. Acércate a ${Math.round(lootRange)}’ o menos para saquearlo.`, mode: 'alert' });
+        setDialog({
+          title: 'DEMASIADO LEJOS',
+          message: `Estás a ${feet}’ de ${corpse.name}. Acércate a distancia cuerpo a cuerpo (${lootRange}’ o menos) para saquearlo.`,
+          mode: 'alert',
+        });
         return;
       }
     }
-    const items = (corpse.lootItems || []).map((it) => it.name).filter(Boolean);
-    if (items.length === 0) {
-      setDialog({
-        title: 'SAQUEAR CADÁVER',
-        message: `¿Quieres registrar el cuerpo de ${corpse.name}?${combatActive ? ' (Consumirá tu turno de combate)' : ''}`,
-        mode: 'confirm',
-        onConfirm: () => {
-          if (combatActive) {
-            setHasConfirmedTurn(true);
-            setPlannedTacticalAction({
-              type: 'melee',
-              weaponName: `Saquear a ${corpse.name}`,
-              targetId: corpse.id,
-              targetName: corpse.name,
-              count: 1,
-              dmgFormula: '0',
-              ba: 0,
-            });
-            sendToHost({
-              type: 'PLAYER_CONFIRM_ACTION',
-              payload: { action: { type: 'melee', weaponName: `Saquear a ${corpse.name}`, count: 1, dmgFormula: '0', ba: 0 } },
-            });
-          }
-          sendToHost({ type: 'PLAYER_LOOT_CORPSE', payload: { corpseId: corpse.id, itemName: 'ALL', items: null } });
-        },
-      });
-      return;
-    }
-    const picked: Record<string, boolean> = {};
-    items.forEach((n) => {
-      picked[n] = true;
-    });
-    setLootCorpseModal({ corpseId: corpse.id, corpseName: corpse.name, items, picked });
+    const items = (corpse.lootItems || [])
+      .filter((it) => Boolean(it?.name))
+      .map((it) => ({ name: it.name, weight: Number(it.weight) || 0, checked: true }));
+    setLootCorpseModal({ corpseId: corpse.id, corpseName: corpse.name, items });
   };
 
   const handleSelectTarget = (targetId: string) => {
@@ -1576,11 +2012,12 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
     const target = combatants.find((c) => c.id === targetId);
     if (!target) return;
     if (target.isDead && !target.isPc) {
+      if (target.isFleeing || target.hasFled) return;
       promptLootCorpse(target);
       return;
     }
     if (!isMySideTurn || hasConfirmedTurn) return;
-    if (target.isDead) return;
+    if (target.isDead || target.hasFled) return;
 
     // Declared spell and Turn Undead resolve automatically — never re-prompt for a target after initiative
     if (declaredIntent?.type === 'spell' || declaredIntent?.type === 'turn_undead') {
@@ -1597,13 +2034,56 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
       return;
     }
 
+    // Stabilize dying ally (automatic full-turn action when adjacent, no roll)
+    if (
+      target.isPc &&
+      !target.isDead &&
+      (target.isAtDeathsDoor || (houseRules2026.deathsDoor && target.hp <= 0 && target.hp > -10)) &&
+      target.id !== myCombatant?.id &&
+      target.peerId !== myPeerId
+    ) {
+      if (target.isStabilized) {
+        setDialog({
+          title: 'YA ESTABILIZADO',
+          message: `${target.name} ya está estabilizado y no sigue desangrándose. Necesita curación mágica o descanso para recuperar consciencia.`,
+          mode: 'alert',
+        });
+        return;
+      }
+      const selfPos = myCombatant || { x: 0, y: 0, gridSize: 1 };
+      const distFeet = getFootprintChebyshevFeet(selfPos, target, gridCalibration);
+      const meleeReachFt = (gridCalibration.scaleFeet || 10) * 1.5;
+      if (distFeet > meleeReachFt) {
+        setDialog({
+          title: 'DEMASIADO LEJOS',
+          message: `Acércate junto a la ficha de ${target.name} para gastar tu turno en estabilizarlo (distancia actual: ${distFeet}’).`,
+          mode: 'alert',
+        });
+        return;
+      }
+      const nextAction: PlannedAction = {
+        type: 'stabilize',
+        weaponName: 'Estabilizar (automático)',
+        targetId: target.id,
+        targetName: target.name,
+        targetLockedAt: Date.now(),
+      };
+      setPlannedTacticalAction(nextAction);
+      if (simActive || clientRef.current) {
+        sendToHost({ type: 'TACTICAL_TARGET_PREVIEW', payload: { action: nextAction } });
+      }
+      setDialog({
+        title: 'ESTABILIZAR COMPAÑERO',
+        message: `Vas a gastar tu turno junto a ${target.name} para estabilizarlo automáticamente (sin tirada). Pulsa "Confirmar turno" para completar la acción.`,
+        mode: 'alert',
+      });
+      return;
+    }
+
     // Attack planning
     if (target.isPc || target.isNpcAlly) return;
-    const cw = Math.max(12, gridCalibration.cellWidthPx || 40);
-    const ch = Math.max(12, gridCalibration.lockAspect ? cw : gridCalibration.cellHeightPx || cw);
-    const selfPos = myCombatant || { x: 0, y: 0 };
-    const distCells = Math.max(Math.abs(target.x - selfPos.x) / cw, Math.abs(target.y - selfPos.y) / ch);
-    const distFeet = Math.round(distCells * (gridCalibration.scaleFeet || 10));
+    const selfPos = myCombatant || { x: 0, y: 0, gridSize: 1 };
+    const distFeet = getFootprintChebyshevFeet(selfPos, target, gridCalibration);
     const meleeReachFt = (gridCalibration.scaleFeet || 10) * 1.5;
 
     const isMissile = tacticalWeaponMode === 'missile' || distFeet > meleeReachFt;
@@ -1627,7 +2107,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
       const flankBonus = !useBackstab && useFlank && edition === '2026' && houseRules2026.flankBonus2 && !isMissile ? 2 : 0;
       const dmgFormula = mult ? `${weapon.dmg} (${mult})` : weapon.dmg;
 
-      setPlannedTacticalAction({
+      const nextAction: PlannedAction = {
         type: isMissile ? 'missile' : 'melee',
         weaponName: weapon.name,
         targetId: target.id,
@@ -1643,7 +2123,11 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
         flankAttack: flankBonus > 0,
         reqAmmo: weapon.reqAmmo,
         thrownKey: weapon.isThrown ? weapon.thrownKey || weapon.name : null,
-      });
+      };
+      setPlannedTacticalAction(nextAction);
+      if (simActive || clientRef.current) {
+        sendToHost({ type: 'TACTICAL_TARGET_PREVIEW', payload: { action: nextAction } });
+      }
     };
 
     if (isMissile) {
@@ -1673,7 +2157,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
     }
 
     if (simActive || clientRef.current) {
-      sendToHost({ type: 'TACTICAL_END_TURN', payload: { action: actionToSend } });
+      sendToHost({ type: 'TACTICAL_END_TURN', payload: { action: actionToSend, charName: char.name } });
     }
   };
 
@@ -1840,7 +2324,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
   };
 
   const initSheetSpellCast = (spellDef: SpellDefinition, displayName: string, spellId: string | null, isFromScroll = false, scrollItemId?: string) => {
-    if (combatActive && myCombatant && myCombatant.movementRemaining < myCombatant.movementTotal) {
+    if (combatActive && myCombatant && (myCombatant.movementSpentThisRound > 0 || myCombatant.movedThisTurn)) {
       setDialog({ title: 'ACCIÓN BLOQUEADA', message: 'En combate OSE no puedes moverte y lanzar un conjuro en el mismo asalto.', mode: 'alert' });
       return;
     }
@@ -2398,7 +2882,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
     () => (edition === '2026' ? [...OSE_2026_CLASS_ORDER, 'enano', 'elfo', 'mediano'] : (Object.keys(CLASS_INFO) as CharacterClassId[])),
     [edition]
   );
-  const minHpAllowed = edition === '2026' && houseRules2026.deathsDoor ? -10 : 0;
+  const minHpAllowed = houseRules2026.deathsDoor ? -10 : 0;
 
   const maxExtraLanguages = Math.max(0, OSE.gM(effAbilities.int));
   const nativeLanguages = useMemo(
@@ -3023,6 +3507,48 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
     );
   };
 
+  const hasActiveDmSnippet = Boolean(snippet?.dataUrl);
+  const hasPostCombatBoard = !effectiveCombatActive && hasActiveDmSnippet;
+  const hasDmSnippet = Boolean(lastDmSnippet?.dataUrl);
+  const hasExplorationMap = Boolean(lastExplorationMap?.url);
+  const showPostCombatBoard =
+    hasPostCombatBoard && !combatMapDismissed && !(cropViewerOpen && activeCropKind === 'exploration' && hasExplorationMap);
+  const showCombatBoard = (effectiveCombatActive && !combatMapDismissed) || showPostCombatBoard;
+  const showFloatingMap =
+    cropViewerOpen &&
+    Boolean(activeCropKind === 'exploration' ? hasExplorationMap : hasDmSnippet) &&
+    ((!effectiveCombatActive && !hasPostCombatBoard) || activeCropKind === 'exploration');
+  const hasAnyCropToReopen = hasActiveDmSnippet || hasDmSnippet || hasExplorationMap;
+  const canShowReopenBanner =
+    (effectiveCombatActive && combatMapDismissed) || (!effectiveCombatActive && hasAnyCropToReopen && !showPostCombatBoard && !showFloatingMap);
+
+  const handleReopenLastCrop = () => {
+    if (effectiveCombatActive && combatMapDismissed) {
+      setCombatMapDismissed(false);
+      return;
+    }
+    if (hasPostCombatBoard) {
+      if (activeCropKind === 'exploration' && hasExplorationMap && !cropViewerOpen) {
+        setCropViewerOpen(true);
+      } else {
+        setActiveCropKind('snippet');
+        setCropViewerOpen(false);
+        setCombatMapDismissed(false);
+      }
+      return;
+    }
+    const nextKind: 'snippet' | 'exploration' =
+      activeCropKind === 'exploration' && hasExplorationMap
+        ? 'exploration'
+        : activeCropKind === 'snippet' && hasDmSnippet
+          ? 'snippet'
+          : hasDmSnippet
+            ? 'snippet'
+            : 'exploration';
+    setActiveCropKind(nextKind);
+    setCropViewerOpen(true);
+  };
+
   return (
     <>
       {renderWizard()}
@@ -3034,50 +3560,141 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
             <div className="ose-edge-tab left-side" aria-hidden="true" />
           </>
         )}
-        {/* VISOR PERSISTENTE DE MAPA EN EXPLORACIÓN */}
-        {explorationMap && !combatActive && (
+        {/* BOTÓN RÁPIDO PARA REABRIR LA ÚLTIMA ESCENA DEL ÁRBITRO */}
+        {canShowReopenBanner && (
+          <div className="flex justify-center mb-5" style={{ width: '100%' }}>
+            <button
+              type="button"
+              className="btn-rest"
+              style={{ padding: '5px 14px', fontSize: '0.78rem' }}
+              onClick={handleReopenLastCrop}
+            >
+              <span>{effectiveCombatActive ? 'MOSTRAR ESCENA DE COMBATE' : 'MOSTRAR ESCENA'}</span>
+            </button>
+          </div>
+        )}
+        {/* VISOR PERSISTENTE DE ESCENA / PLANO DEL ÁRBITRO (NO SE CIERRA SALVO QUE EL JUGADOR LO CIERRE) */}
+        {showFloatingMap && (
           <div id="floating-map-viewport">
             <div className="floating-map-header">
-              <span>{explorationMap.title}</span>
-              <button type="button" className="btn-delete btn-danger" onClick={() => setExplorationMap(null)}>
-                ✕
-              </button>
+              <span>
+                {activeCropKind === 'exploration'
+                  ? lastExplorationMap?.title || 'PLANO DE LA ZONA'
+                  : 'ÚLTIMA ESCENA DE COMBATE'}
+              </span>
+              <div className="flex align-center gap-4">
+                {(hasDmSnippet || hasPostCombatBoard) && hasExplorationMap && (
+                  <button
+                    type="button"
+                    className="btn-delete"
+                    style={{ fontSize: '0.68rem', padding: '1px 6px', background: '#333', color: '#fff', border: '1px solid #888' }}
+                    title="Alternar entre escena de combate y plano enviado"
+                    onClick={() => {
+                      if (activeCropKind === 'exploration') {
+                        if (hasPostCombatBoard) {
+                          setCropViewerOpen(false);
+                          setActiveCropKind('snippet');
+                          setCombatMapDismissed(false);
+                        } else {
+                          setActiveCropKind('snippet');
+                        }
+                      } else {
+                        setActiveCropKind('exploration');
+                        setCropViewerOpen(true);
+                      }
+                    }}
+                  >
+                    {activeCropKind === 'exploration' ? 'Combate' : 'Plano'}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="btn-delete btn-danger"
+                  title="Cerrar escena (podrás volver a abrirla con 'Mostrar escena')"
+                  onClick={() => {
+                    setCropViewerOpen(false);
+                    if (hasPostCombatBoard && activeCropKind === 'exploration') {
+                      setCombatMapDismissed(true);
+                    }
+                  }}
+                >
+                  ✕
+                </button>
+              </div>
             </div>
             <div className="floating-map-body">
-              <img src={explorationMap.url} alt="Plano explorado" />
+              <img
+                src={activeCropKind === 'exploration' ? lastExplorationMap!.url : lastDmSnippet!.dataUrl}
+                alt={activeCropKind === 'exploration' ? 'Plano explorado' : 'Última escena enviada por el árbitro'}
+              />
             </div>
           </div>
         )}
 
-        {/* VISOR TÁCTICO DE COMBATE (SOLO CUANDO COMBATE ACTIVO) */}
-        {combatActive && (
+        {/* VISOR TÁCTICO DE COMBATE / ESCENA POST-COMBATE (NO SE CIERRA SALVO QUE EL JUGADOR LO CIERRE) */}
+        {showCombatBoard && (
           <div id="combat-tactical-viewport">
             <div className="combat-viewport-header">
               <span>
-                {`COMBATE · ASALTO ${roundNumber} (${
-                  combatPhase === 'declaration'
-                    ? 'DECLARACIÓN'
-                    : isFreeSurpriseRound
-                      ? 'SORPRESA'
-                      : combatPhase === 'slow_resolution'
-                        ? 'ARMAS LENTAS'
-                        : roundIsSimultaneous
-                          ? 'SIMULTÁNEO'
-                          : activeSide === 'pcs'
-                            ? 'TURNO PJs'
-                            : 'TURNO ENEMIGO'
-                })`}
+                {!effectiveCombatActive
+                  ? hasEscapedScene
+                    ? 'HAS HUIDO · ESCENA DE COMBATE'
+                    : combatants.some((c) => !c.isPc && c.isDead)
+                      ? 'COMBATE FINALIZADO · ESCENA'
+                      : 'ESCENA DEL ÁRBITRO'
+                  : `COMBATE · ASALTO ${roundNumber} (${
+                      combatPhase === 'declaration'
+                        ? 'DECLARACIÓN'
+                        : isFreeSurpriseRound
+                          ? 'SORPRESA'
+                          : combatPhase === 'slow_resolution'
+                            ? 'ARMAS LENTAS'
+                            : roundIsSimultaneous
+                              ? 'SIMULTÁNEO'
+                              : activeSide === 'pcs'
+                                ? 'TURNO PJs'
+                                : 'TURNO ENEMIGO'
+                    })`}
               </span>
-              {combatPhase === 'declaration' && (
+              <div className="flex align-center gap-4">
+                {hasExplorationMap && (
+                  <button
+                    type="button"
+                    className="btn-delete"
+                    style={{ fontSize: '0.68rem', padding: '1px 6px', background: '#333', color: '#fff', border: '1px solid #888' }}
+                    title="Ver último plano enviado por el Árbitro"
+                    onClick={() => {
+                      setActiveCropKind('exploration');
+                      setCropViewerOpen((open) => (activeCropKind === 'exploration' ? !open : true));
+                    }}
+                  >
+                    Plano
+                  </button>
+                )}
+                {effectiveCombatActive && combatPhase === 'declaration' && (
+                  <button
+                    type="button"
+                    className="btn-delete btn-danger"
+                    title="Cambiar declaración"
+                    onClick={() => setShowIntentModal(true)}
+                  >
+                    ↺
+                  </button>
+                )}
                 <button
                   type="button"
                   className="btn-delete btn-danger"
-                  title="Cambiar declaración"
-                  onClick={() => setShowIntentModal(true)}
+                  title="Cerrar escena (podrás reabrirla con 'Mostrar escena')"
+                  onClick={() => {
+                    setCombatMapDismissed(true);
+                    if (!effectiveCombatActive) {
+                      setCropViewerOpen(false);
+                    }
+                  }}
                 >
-                  ↺
+                  ✕
                 </button>
-              )}
+              </div>
             </div>
 
             {devMode && simActive && simStatus && (
@@ -3096,7 +3713,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                 <div className="flex justify-between align-center flex-wrap gap-4">
                   <span style={{ color: '#00ff88', fontFamily: 'var(--font-heading)', letterSpacing: '0.04em' }}>
                     SIMULADOR DEV · ÁRBITRO BOT
-                    {simStatus.outcome === 'victory' ? ' · VICTORIA' : simStatus.outcome === 'defeat' ? ' · DERROTA' : ''}
+                    {simStatus.outcome === 'victory' ? ' · VICTORIA' : simStatus.outcome === 'fled' ? ' · HUIDA' : simStatus.outcome === 'defeat' ? ' · DERROTA' : ''}
                   </span>
                   <div className="flex align-center gap-4 flex-wrap">
                     <select
@@ -3115,6 +3732,18 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                         onChange={(e) => simRef.current?.setForceTie(e.target.checked)}
                       />
                       Forzar empate
+                    </label>
+                    <label className="flex align-center gap-4 clickable" style={{ fontSize: '0.7rem', color: '#ddd' }}>
+                      <input
+                        type="checkbox"
+                        checked={Boolean(simStatus.deathsDoor)}
+                        onChange={(e) => {
+                          const v = e.target.checked;
+                          setHouseRules2026((p) => ({ ...p, deathsDoor: v }));
+                          simRef.current?.setDeathsDoor(v);
+                        }}
+                      />
+                      Al borde de la muerte
                     </label>
                     <button
                       type="button"
@@ -3137,7 +3766,12 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                         type="button"
                         className="btn-action"
                         style={{ fontSize: '0.68rem', padding: '2px 6px', background: '#0056b3', color: '#fff' }}
-                        onClick={onOpenPregenSelector}
+                        onClick={() => {
+                          const otherTaken = isConnected
+                            ? takenPregensFromDm.filter((t) => t.peerId !== myPeerId).map((t) => t.pregenId)
+                            : [];
+                          onOpenPregenSelector(otherTaken, isConnected ? roomCode : null);
+                        }}
                       >
                         Pregen.
                       </button>
@@ -3184,32 +3818,57 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
               <span
                 className="trait-badge"
                 style={{
-                  background: isMySideTurn ? '#1b5e20' : '#555',
+                  background: !effectiveCombatActive ? '#333' : isMySideTurn ? '#1b5e20' : '#555',
                   fontSize: '0.85rem',
                   padding: '4px 10px',
                   margin: 0,
                 }}
               >
-                {combatPhase === 'declaration'
-                  ? 'DECLARACIÓN'
-                  : combatPhase === 'slow_resolution'
-                    ? 'ARMAS LENTAS'
-                    : activeSide === 'pcs'
-                      ? 'TURNO PJs'
-                      : activeSide === 'monsters'
-                        ? 'TURNO ENEMIGOS'
-                        : `ASALTO ${roundNumber}`}
+                {!effectiveCombatActive
+                  ? hasEscapedScene
+                    ? 'HUIDA'
+                    : combatants.some((c) => !c.isPc && c.isDead)
+                      ? 'FIN DE COMBATE'
+                      : 'ESCENA'
+                  : combatPhase === 'declaration'
+                    ? 'DECLARACIÓN'
+                    : combatPhase === 'slow_resolution'
+                      ? 'ARMAS LENTAS'
+                      : activeSide === 'pcs'
+                        ? 'TURNO PJs'
+                        : activeSide === 'monsters'
+                          ? 'TURNO ENEMIGOS'
+                          : `ASALTO ${roundNumber}`}
               </span>
               <span style={{ fontSize: '0.78rem', fontStyle: 'italic' }}>
-                {myCombatant ? `Mov. restante: ${myCombatant.movementRemaining}’ / ${myCombatant.speedFeet}’` : 'Observando'}
+                {!effectiveCombatActive
+                  ? hasEscapedScene
+                    ? 'Has escapado de la escena'
+                    : 'Mueve tu ficha libremente · Toca un cadáver cercano o botín (◆) para saquear'
+                  : myCombatant
+                    ? `Mov. restante: ${myCombatant.movementRemaining}’ / ${
+                        declaredIntent?.type === 'flee' || myCombatant.plannedAction?.type === 'flee'
+                          ? getCombatantExplorationSpeed(myCombatant)
+                          : declaredIntent?.type === 'retreat' || myCombatant.plannedAction?.type === 'retreat'
+                            ? Math.floor(myCombatant.movementTotal / 2)
+                            : myCombatant.speedFeet
+                      }’${
+                        declaredIntent?.type === 'flee' || myCombatant.plannedAction?.type === 'flee'
+                          ? ' (exploración · huida)'
+                          : declaredIntent?.type === 'retreat' || myCombatant.plannedAction?.type === 'retreat'
+                            ? ' (½ retirada)'
+                            : ''
+                      }`
+                    : 'Observando'}
               </span>
             </div>
 
             <div
               className="tactical-status-bar"
               style={{
-                background:
-                  combatPhase === 'declaration'
+                background: !effectiveCombatActive
+                  ? '#2e7d32'
+                  : combatPhase === 'declaration'
                     ? '#856404'
                     : hasConfirmedTurn
                       ? '#2e7d32'
@@ -3218,27 +3877,31 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                         : '#555',
               }}
             >
-              {combatPhase === 'declaration'
-                ? declaredIntent
-                  ? `INTENCIÓN DECLARADA: ${declaredIntent.type === 'attack' ? 'ATAQUE' : declaredIntent.type === 'spell' ? 'CONJURO' : declaredIntent.type === 'retreat' ? 'RETIRADA' : declaredIntent.type === 'flee' ? 'HUIDA' : 'EXPULSAR MUERTOS'}${declaredIntent.spellName ? ` (${declaredIntent.spellName}${declaredIntent.targetName ? ` → ${declaredIntent.targetName}` : ''})` : ''}${isAutoDeclaredAction ? ' [Automático tras iniciativa]' : ' — Esperando Iniciativa'}`
-                  : 'DECLARA TU INTENCIÓN PARA ESTE ASALTO'
-                : isAutoDeclaredAction
-                  ? declaredIntent?.type === 'turn_undead'
-                    ? 'ACCIÓN AUTOMÁTICA: EXPULSAR NO MUERTOS — RESOLVIENDO'
-                    : `ACCIÓN AUTOMÁTICA: ${declaredIntent?.spellName || 'CONJURO'}${declaredIntent?.targetName ? ` → ${declaredIntent.targetName}` : ''} — RESOLVIENDO`
-                  : hasConfirmedTurn
-                    ? roundIsSimultaneous
-                      ? 'TURNO CONFIRMADO — SE RESOLVERÁ JUNTO A LOS ENEMIGOS DE UNA VEZ'
-                      : 'TURNO CONFIRMADO — ESPERANDO AL RESTO DEL GRUPO'
-                    : isMySideTurn
-                      ? plannedTacticalAction
-                        ? `PLAN: ${plannedTacticalAction.weaponName || plannedTacticalAction.spellName || plannedTacticalAction.type}${plannedTacticalAction.targetName ? ` → ${plannedTacticalAction.targetName}` : ''}`
-                        : declaredIntent?.type === 'retreat' || declaredIntent?.type === 'flee'
-                          ? 'MUÉVETE EN LAS CELDAS AZULES Y PULSA «CONFIRMAR TURNO»'
-                          : roundIsSimultaneous
-                            ? 'ASALTO SIMULTÁNEO: MUÉVETE Y ELIGE TU ACCIÓN (SE RESUELVE TODO JUNTO)'
-                            : 'TU TURNO: MUÉVETE EN LAS CELDAS AZULES Y TOCA UN ENEMIGO'
-                      : 'ESPERANDO ACCIÓN DE LOS ENEMIGOS'}
+              {!effectiveCombatActive
+                ? hasEscapedScene
+                  ? 'HAS ESCAPADO DE LA ESCENA — Puedes cerrarla con ✕ cuando quieras'
+                  : 'ESCENA · MOVIMIENTO LIBRE — Acércate a distancia cuerpo a cuerpo para saquear cadáveres o recoger botín (◆)'
+                : combatPhase === 'declaration'
+                  ? declaredIntent
+                    ? `INTENCIÓN DECLARADA: ${declaredIntent.type === 'attack' ? 'ATAQUE' : declaredIntent.type === 'spell' ? 'CONJURO' : declaredIntent.type === 'retreat' ? 'RETIRADA' : declaredIntent.type === 'flee' ? 'HUIDA' : 'EXPULSAR MUERTOS'}${declaredIntent.spellName ? ` (${declaredIntent.spellName}${declaredIntent.targetName ? ` → ${declaredIntent.targetName}` : ''})` : ''}${isAutoDeclaredAction ? ' [Automático tras iniciativa]' : ' — Esperando Iniciativa'}`
+                    : 'DECLARA TU INTENCIÓN PARA ESTE ASALTO'
+                  : isAutoDeclaredAction
+                    ? declaredIntent?.type === 'turn_undead'
+                      ? 'ACCIÓN AUTOMÁTICA: EXPULSAR NO MUERTOS — RESOLVIENDO'
+                      : `ACCIÓN AUTOMÁTICA: ${declaredIntent?.spellName || 'CONJURO'}${declaredIntent?.targetName ? ` → ${declaredIntent.targetName}` : ''} — RESOLVIENDO`
+                    : hasConfirmedTurn
+                      ? roundIsSimultaneous
+                        ? 'TURNO CONFIRMADO — SE RESOLVERÁ JUNTO A LOS ENEMIGOS DE UNA VEZ'
+                        : 'TURNO CONFIRMADO — ESPERANDO AL RESTO DEL GRUPO'
+                      : isMySideTurn
+                        ? plannedTacticalAction
+                          ? `PLAN: ${plannedTacticalAction.weaponName || plannedTacticalAction.spellName || plannedTacticalAction.type}${plannedTacticalAction.targetName ? ` → ${plannedTacticalAction.targetName}` : ''}`
+                          : declaredIntent?.type === 'retreat' || declaredIntent?.type === 'flee'
+                            ? 'MUÉVETE EN LAS CELDAS AZULES Y PULSA «CONFIRMAR TURNO»'
+                            : roundIsSimultaneous
+                              ? 'ASALTO SIMULTÁNEO: MUÉVETE Y ELIGE TU ACCIÓN (SE RESUELVE TODO JUNTO)'
+                              : 'TU TURNO: MUÉVETE EN LAS CELDAS AZULES Y TOCA UN ENEMIGO'
+                        : 'ESPERANDO ACCIÓN DE LOS ENEMIGOS'}
             </div>
 
             <BattlemapCanvas
@@ -3246,21 +3909,41 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
               calibration={gridCalibration}
               combatants={combatants}
               groundItems={groundItems}
-              activeCombatantId={activeActorId}
+              activeCombatantId={effectiveCombatActive ? activeActorId : null}
               selectedTargetId={selectedTargetId}
-              livePlayerTargetId={plannedTacticalAction?.targetId || null}
+              livePlayerTargetId={effectiveCombatActive ? plannedTacticalAction?.targetId || null : null}
               ownPeerId={myPeerId}
-              canActNow={isMySideTurn && !hasConfirmedTurn}
-              canMove={canMoveNow}
+              playerName={char.name}
+              playerHpVisibility={playerHpVisibility}
+              canActNow={effectiveCombatActive && isMySideTurn && !hasConfirmedTurn}
+              canMove={(effectiveCombatActive && canMoveNow) || canMoveFreelyOutOfCombat}
               snippet={snippet}
+              combatActive={effectiveCombatActive}
               onSelectToken={handleSelectTarget}
               onMoveToken={(id, newX, newY) => {
-                if (id !== myCombatant?.id) return;
-                sendToHost({ type: 'TACTICAL_MOVE', payload: { x: newX, y: newY } });
+                if (!effectiveCombatActive && !canMoveFreelyOutOfCombat) return;
+                if (myCombatant && id !== myCombatant.id && id !== `pc_${myPeerId}`) return;
+                sendToHost({ type: 'TACTICAL_MOVE', payload: { x: newX, y: newY, charName: char.name } });
               }}
               onPickupGroundItem={(itemId) => {
-                if (combatActive && myCombatant) {
-                  if (myCombatant.isDead || myCombatant.hp <= 0) return;
+                const gi = groundItems.find((g) => g.id === itemId);
+                if (gi && myCombatant) {
+                  if (myCombatant.isDead || myCombatant.hp <= 0) {
+                    setDialog({ title: 'PERSONAJE ABATIDO', message: 'No puedes recoger objetos mientras estés abatido.', mode: 'alert' });
+                    return;
+                  }
+                  const feet = getFootprintChebyshevFeet(myCombatant, { x: gi.x, y: gi.y, gridSize: 1 }, gridCalibration);
+                  const lootRange = Math.max(5, gridCalibration.scaleFeet || 10);
+                  if (feet > lootRange) {
+                    setDialog({
+                      title: 'DEMASIADO LEJOS',
+                      message: `Estás a ${feet}’ de «${gi.name}». Acércate a distancia cuerpo a cuerpo (${lootRange}’ o menos) para recogerlo.`,
+                      mode: 'alert',
+                    });
+                    return;
+                  }
+                }
+                if (effectiveCombatActive && myCombatant) {
                   if (activeSide !== 'pcs' && !roundIsSimultaneous) {
                     setDialog({ title: 'NO ES TU TURNO', message: 'Solo puedes recoger objetos durante el turno de los aventureros en combate.', mode: 'alert' });
                     return;
@@ -3281,43 +3964,56 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                     type: 'PLAYER_CONFIRM_ACTION',
                     payload: { action: { type: 'melee', weaponName: 'Recoger del suelo', count: 1, dmgFormula: '0', ba: 0 } },
                   });
+                  sendToHost({ type: 'PICKUP_GROUND_ITEM', payload: { itemId } });
+                  return;
                 }
-                sendToHost({ type: 'PICKUP_GROUND_ITEM', payload: { itemId } });
+                if (gi) {
+                  setDialog({
+                    title: 'RECOGER DEL SUELO',
+                    message: `¿Recoger «${gi.name}» (${gi.weight} mo) del suelo?`,
+                    mode: 'confirm',
+                    onConfirm: () => sendToHost({ type: 'PICKUP_GROUND_ITEM', payload: { itemId } }),
+                  });
+                } else {
+                  sendToHost({ type: 'PICKUP_GROUND_ITEM', payload: { itemId } });
+                }
               }}
             />
 
-            <div className="padding-4 bg-light flex justify-between align-center gap-4 flex-wrap" style={{ borderTop: '1px solid #ccc' }}>
-              <div className="flex gap-4 align-center">
-                <button
-                  type="button"
-                  className="btn-action"
-                  style={{ background: tacticalWeaponMode === 'melee' ? '#000' : '#666' }}
-                  onClick={() => setTacticalWeaponMode('melee')}
-                >
-                  C. a C. ({activeMeleeWeapon?.name || 'Desarmado'})
-                </button>
-                <button
-                  type="button"
-                  className="btn-action"
-                  style={{ background: tacticalWeaponMode === 'missile' ? '#000' : '#666' }}
-                  onClick={() => setTacticalWeaponMode('missile')}
-                >
-                  Distancia ({activeMissileWeapon?.name || 'Ninguna'})
-                </button>
+            {effectiveCombatActive && (
+              <div className="padding-4 bg-light flex justify-between align-center gap-4 flex-wrap" style={{ borderTop: '1px solid #ccc' }}>
+                <div className="flex gap-4 align-center">
+                  <button
+                    type="button"
+                    className="btn-action"
+                    style={{ background: tacticalWeaponMode === 'melee' ? '#000' : '#666' }}
+                    onClick={() => setTacticalWeaponMode('melee')}
+                  >
+                    C. a C. ({activeMeleeWeapon?.name || 'Desarmado'})
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-action"
+                    style={{ background: tacticalWeaponMode === 'missile' ? '#000' : '#666' }}
+                    onClick={() => setTacticalWeaponMode('missile')}
+                  >
+                    Distancia ({activeMissileWeapon?.name || 'Ninguna'})
+                  </button>
+                </div>
+                {(char.charClass === 'ladron' || char.charClass === 'asesino') && (
+                  <label className="flex align-center gap-4 clickable">
+                    <input type="checkbox" checked={useBackstab} onChange={(e) => setUseBackstab(e.target.checked)} />
+                    <span style={{ fontFamily: 'var(--font-heading)', fontSize: '0.78rem', fontWeight: 'bold' }}>APUÑALAR (+4)</span>
+                  </label>
+                )}
+                {edition === '2026' && houseRules2026.flankBonus2 && (
+                  <label className="flex align-center gap-4 clickable">
+                    <input type="checkbox" checked={useFlank} onChange={(e) => setUseFlank(e.target.checked)} />
+                    <span style={{ fontFamily: 'var(--font-heading)', fontSize: '0.78rem', fontWeight: 'bold' }}>ESPALDA (+2)</span>
+                  </label>
+                )}
               </div>
-              {(char.charClass === 'ladron' || char.charClass === 'asesino') && (
-                <label className="flex align-center gap-4 clickable">
-                  <input type="checkbox" checked={useBackstab} onChange={(e) => setUseBackstab(e.target.checked)} />
-                  <span style={{ fontFamily: 'var(--font-heading)', fontSize: '0.78rem', fontWeight: 'bold' }}>APUÑALAR (+4)</span>
-                </label>
-              )}
-              {edition === '2026' && houseRules2026.flankBonus2 && (
-                <label className="flex align-center gap-4 clickable">
-                  <input type="checkbox" checked={useFlank} onChange={(e) => setUseFlank(e.target.checked)} />
-                  <span style={{ fontFamily: 'var(--font-heading)', fontSize: '0.78rem', fontWeight: 'bold' }}>ESPALDA (+2)</span>
-                </label>
-              )}
-            </div>
+            )}
           </div>
         )}
 
@@ -3333,7 +4029,12 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                 className="btn-action"
                 style={{ background: '#333', color: '#fff', fontSize: '0.72rem' }}
                 title="Elegir otro personaje pregenerado"
-                onClick={onOpenPregenSelector}
+                onClick={() => {
+                  const otherTaken = isConnected
+                    ? takenPregensFromDm.filter((t) => t.peerId !== myPeerId).map((t) => t.pregenId)
+                    : [];
+                  onOpenPregenSelector(otherTaken, isConnected ? roomCode : null);
+                }}
               >
                 Pregenerados
               </button>
@@ -3849,7 +4550,11 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                   <select
                     value={selectedArmorFilter}
                     disabled={isNoArmorClass || (isLeatherOnlyClass && !hasLeatherArmorOption)}
-                    onChange={(e) => setSelectedArmorFilter(e.target.value)}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setSelectedArmorFilter(val);
+                      setChar((p) => ({ ...p, selectedArmorName: val }));
+                    }}
                     style={{ border: '1px solid black', background: 'white', fontSize: '0.8rem', padding: '1px' }}
                   >
                     <option value="none">Ninguna (CA {char.acSystem === 'asc' ? '10' : '9'})</option>
@@ -3907,7 +4612,11 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                 </div>
                 <select
                   value={activeMeleeWeapon?.name || ''}
-                  onChange={(e) => setSelectedMeleeName(e.target.value)}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setSelectedMeleeName(val);
+                    setChar((p) => ({ ...p, selectedMeleeName: val }));
+                  }}
                   style={{ textAlign: 'center', fontSize: '0.8rem', borderBottom: '1px solid #ccc', padding: '1px 0', background: '#f9f9f9' }}
                 >
                   {weaponsInfo.melee.map((w) => (
@@ -3932,7 +4641,11 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                 </div>
                 <select
                   value={activeMissileWeapon?.name || ''}
-                  onChange={(e) => setSelectedMissileName(e.target.value)}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setSelectedMissileName(val);
+                    setChar((p) => ({ ...p, selectedMissileName: val }));
+                  }}
                   style={{ textAlign: 'center', fontSize: '0.8rem', borderBottom: '1px solid #ccc', padding: '1px 0', background: '#f9f9f9' }}
                 >
                   {weaponsInfo.missile.length === 0 ? (
@@ -4456,6 +5169,22 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                     const scroll = isScrollItem(item.name);
                     const scrollInfo = scroll ? getScrollSpellInfo(item.name, edition) : null;
                     const magicAcc = isMagicAccessory(item.name);
+                    const cleanItemName = item.name.replace(/\(x\d+\)$|x\s*\d+$/i, '').trim();
+                    const isEquippedArmor = selectedArmorFilter !== 'none' && cleanItemName === selectedArmorFilter;
+                    const isEquippedShield =
+                      char.useShield &&
+                      acInfo.shieldApplied > 0 &&
+                      /escudo|rodela|broquel|paves|tarja/i.test(cleanItemName);
+                    const isEquippedMelee =
+                      Boolean(activeMeleeWeapon) &&
+                      activeMeleeWeapon.name !== 'Desarmado (1d2)' &&
+                      (activeMeleeWeapon.name === cleanItemName || activeMeleeWeapon.name.startsWith(`${cleanItemName} (`));
+                    const isEquippedMissile =
+                      Boolean(activeMissileWeapon) &&
+                      (activeMissileWeapon.name === cleanItemName ||
+                        activeMissileWeapon.name === `${cleanItemName} (Arroj.)` ||
+                        activeMissileWeapon.name.startsWith(`${cleanItemName} (`));
+                    const isGearEquipped = isEquippedArmor || isEquippedShield || isEquippedMelee || isEquippedMissile;
                     return (
                       <div className="item-row" key={item.id}>
                         {lightVisible && (
@@ -4520,6 +5249,22 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                             />
                             <span className="magic-slider" />
                           </label>
+                        )}
+                        {!lightVisible && !scroll && !magicAcc && isGearEquipped && (
+                          <span
+                            className="trait-badge"
+                            style={{
+                              margin: 0,
+                              fontSize: '0.62rem',
+                              padding: '2px 5px',
+                              background: '#166534',
+                              color: '#fff',
+                              flexShrink: 0,
+                            }}
+                            title="Equipo activo en combate"
+                          >
+                            EQUIPADO
+                          </span>
                         )}
                         <input
                           type="text"
@@ -4952,10 +5697,20 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
               />
             </div>
 
-            <div className="flex justify-center align-center gap-10 mt-4" style={{ width: '100%' }}>
+            <div className="flex justify-center align-center gap-10 mt-4 flex-wrap" style={{ width: '100%' }}>
               <button type="button" className="btn-rest hide-in-combat" style={{ padding: '6px 16px' }} onClick={() => setShowSettingsModal(true)}>
                 <span>AJUSTES</span>
               </button>
+              {hasAnyCropToReopen && (
+                <button
+                  type="button"
+                  className="btn-rest"
+                  style={{ padding: '6px 12px', fontSize: '0.78rem' }}
+                  onClick={handleReopenLastCrop}
+                >
+                  <span>MOSTRAR ESCENA</span>
+                </button>
+              )}
               <button
                 type="button"
                 id="btn-connect-table"
@@ -4985,7 +5740,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                       setChar(def);
                       setStatsLocked(false);
                       setLevelLocked(true);
-                      setSelectedMeleeName('Desarmado (1d2)');
+                      setSelectedMeleeName('');
                       setSelectedMissileName('');
                       setSelectedArmorFilter('none');
                       setWizStep(0);
@@ -5005,8 +5760,8 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
             </div>
           )}
       {/* BOTÓN FLOTANTE IZQUIERDO HEXAGONAL D20: CONFIRMAR TURNO / DECLARAR EN COMBATE (JUGADOR) */}
-      {combatActive && (() => {
-        const allEnemiesDown = combatants.filter((c) => !c.isPc && c.hp > 0 && !c.isDead && !c.isFleeing).length === 0 && combatants.some((c) => !c.isPc);
+      {effectiveCombatActive && (() => {
+        const allEnemiesDown = combatants.filter((c) => !c.isPc && c.hp > 0 && !c.isDead && !c.isFleeing && !c.hasFled).length === 0 && combatants.some((c) => !c.isPc);
         return (
           <div className="fab-left-container" id="player-fab-left-container">
             {combatPhase === 'declaration' && (
@@ -5074,6 +5829,9 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                         onClick={() => {
                           setPlannedTacticalAction(null);
                           setSelectedTargetId(null);
+                          if (simActive || (isConnected && clientRef.current)) {
+                            sendToHost({ type: 'TACTICAL_TARGET_PREVIEW', payload: { action: null } });
+                          }
                         }}
                         title="Anular objetivo o ataque elegido"
                       >
@@ -5112,15 +5870,15 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
 
       {/* FAB */}
       <div className="fab-container">
-        {isConnected && !combatActive && (groundItems.length > 0 || combatants.some((c) => c.isDead && !c.isPc)) && (
+        {canShowReopenBanner && (
           <button
             type="button"
-            id="ground-fab"
+            id="scene-fab"
             className="btn-action clickable"
             style={{ background: '#000', color: '#fff', border: '2px solid #fff', boxShadow: '0 4px 10px rgba(0,0,0,0.45)', fontSize: '0.78rem', padding: '6px 10px' }}
-            onClick={() => setShowGroundModal(true)}
+            onClick={handleReopenLastCrop}
           >
-            SUELO Y CADÁVERES ({groundItems.length + combatants.filter((c) => c.isDead && !c.isPc).length})
+            MOSTRAR ESCENA
           </button>
         )}
         {settings.showFreeDiceFab && (
@@ -5171,6 +5929,21 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                 onChange={(e) => setRoomCode(e.target.value)}
                 style={{ textAlign: 'center', fontWeight: 'bold' }}
               />
+              {connStatus !== 'disconnected' && connStatusDetail && (
+                <div
+                  style={{
+                    fontSize: '0.76rem',
+                    textAlign: 'center',
+                    padding: '4px 8px',
+                    borderRadius: '2px',
+                    background: isConnected ? '#e8f5e9' : connStatus === 'error' ? '#ffebee' : '#fff8e1',
+                    color: isConnected ? '#1b5e20' : connStatus === 'error' ? '#b71c1c' : '#856404',
+                    border: `1px solid ${isConnected ? '#a5d6a7' : connStatus === 'error' ? '#ef9a9a' : '#ffe082'}`,
+                  }}
+                >
+                  {connStatusDetail}
+                </div>
+              )}
               <button
                 type="button"
                 className="btn-rest"
@@ -5180,7 +5953,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                   setShowConnectModal(false);
                 }}
               >
-                {isConnected ? 'RECONECTAR A SALA' : 'CONECTAR A LA MESA'}
+                {isConnected ? 'RECONECTAR A SALA' : connStatus === 'connecting' ? 'REINTENTAR CONEXIÓN' : 'CONECTAR A LA MESA'}
               </button>
               {isConnected && (
                 <button
@@ -5234,11 +6007,15 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
               )}
               <div className="player-intent-option" onClick={() => handleIntentChoice('retreat')}>
                 <div className="player-intent-btn">RETIRADA DEFENSIVA</div>
-                <div className="player-intent-desc">Te mueves hasta la mitad de tu movimiento. No atacas ni otorgas +2 al enemigo.</div>
+                <div className="player-intent-desc">
+                  Te mueves hasta la mitad de tu velocidad de combate ({Math.floor((myCombatant?.movementTotal ?? encInfo.encounterFt) / 2)}’ de {myCombatant?.movementTotal ?? encInfo.encounterFt}’). No atacas ni otorgas +2 al enemigo.
+                </div>
               </div>
               <div className="player-intent-option" onClick={() => handleIntentChoice('flee')}>
                 <div className="player-intent-btn">HUIDA</div>
-                <div className="player-intent-desc">Huyes a velocidad completa. Los enemigos en CaC te atacan con +2 y sin escudo.</div>
+                <div className="player-intent-desc">
+                  Huyes hasta tu velocidad máxima de exploración ({myCombatant ? getCombatantExplorationSpeed(myCombatant) : encInfo.explorationFt}’). Los enemigos en CaC te atacan con +2 y sin escudo; solo escapas de la escena si tu velocidad supera a la de los enemigos activos.
+                </div>
               </div>
             </div>
           </div>
@@ -5293,7 +6070,9 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                       >
                         <span>
                           <b>{t.name}</b>
-                          {t.isPc ? ` (${t.hp}/${t.maxHp} PG)` : ''}
+                          {t.isPc && (playerHpVisibility === 'party' || (myCombatant && t.id === myCombatant.id) || t.name === char.name)
+                            ? ` (${t.hp}/${t.maxHp} PG)`
+                            : ''}
                         </span>
                         <span className="trait-badge" style={{ margin: 0 }}>
                           ELEGIR
@@ -5355,6 +6134,8 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
           {turnBanner.text}
         </div>
       )}
+
+      <DramaticBanner banner={dramaticBanner} onDismiss={showNextDramaticBanner} />
 
       {showShopModal && (
         <div className="modal-overlay" onClick={(e) => { if (e.target === e.currentTarget) setShowShopModal(false); }}>
@@ -6121,61 +6902,16 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
         </div>
       )}
 
-      {/* MODAL: SUELO Y CADÁVERES FUERA DE COMBATE */}
-      {showGroundModal && (
-        <div className="modal-overlay" onClick={(e) => { if (e.target === e.currentTarget) setShowGroundModal(false); }}>
-          <div className="modal-content" style={{ maxWidth: '380px' }}>
-            <div className="modal-header">
-              <h3 style={{ color: 'white', margin: 0 }}>SUELO Y CADÁVERES</h3>
-              <button type="button" className="btn-delete" onClick={() => setShowGroundModal(false)}>
-                ✕
-              </button>
-            </div>
-            <div className="modal-body" style={{ padding: '12px', gap: '8px' }}>
-              {groundItems.map((gi) => (
-                <div key={gi.id} className="modal-spell-item">
-                  <span>
-                    <b>{gi.name}</b> ({gi.weight} mo) — {gi.charName}
-                  </span>
-                  <button
-                    type="button"
-                    className="btn-action"
-                    onClick={() => {
-                      sendToHost({ type: 'PICKUP_GROUND_ITEM', payload: { itemId: gi.id } });
-                      setShowGroundModal(false);
-                    }}
-                  >
-                    RECOGER
-                  </button>
-                </div>
-              ))}
-              {combatants
-                .filter((c) => c.isDead && !c.isPc)
-                .map((corpse) => (
-                  <div key={corpse.id} className="modal-spell-item">
-                    <span>
-                      † <b>{corpse.name}</b> ({corpse.lootItems?.length || 0} objetos)
-                    </span>
-                    <button
-                      type="button"
-                      className="btn-action"
-                      onClick={() => {
-                        setShowGroundModal(false);
-                        promptLootCorpse(corpse);
-                      }}
-                    >
-                      SAQUEAR
-                    </button>
-                  </div>
-                ))}
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* MODAL: SAQUEAR CADÁVER (SELECCIÓN MÚLTIPLE) */}
       {lootCorpseModal && (
-        <div id="loot-choice-overlay" className="modal-overlay" style={{ zIndex: 100045 }}>
+        <div
+          id="loot-choice-overlay"
+          className="modal-overlay"
+          style={{ zIndex: 100045 }}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setLootCorpseModal(null);
+          }}
+        >
           <div className="modal-content" style={{ maxWidth: '380px' }}>
             <div className="modal-header">
               <h3 style={{ color: '#fff', margin: 0 }}>SAQUEAR A {lootCorpseModal.corpseName.toUpperCase()}</h3>
@@ -6184,93 +6920,149 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
               </button>
             </div>
             <div className="modal-body" style={{ padding: '14px', gap: '8px' }}>
-              <div className="italic text-muted" style={{ fontSize: '0.8rem' }}>
-                Marca lo que te llevas. Lo demás se queda en el cuerpo.
-              </div>
-              {lootCorpseModal.items.map((n) => (
-                <label key={n} className="flex align-center gap-8 border-bottom pb-2 clickable">
-                  <input
-                    type="checkbox"
-                    checked={Boolean(lootCorpseModal.picked[n])}
-                    onChange={(e) =>
-                      setLootCorpseModal((p) => (p ? { ...p, picked: { ...p.picked, [n]: e.target.checked } } : null))
-                    }
-                  />
-                  <span>{n}</span>
-                </label>
-              ))}
-              <div className="flex-col gap-4 mt-4">
-                <button
-                  type="button"
-                  className="btn-action clickable"
-                  style={{ background: '#1b5e20', color: '#fff', justifyContent: 'center', padding: '8px' }}
-                  onClick={() => {
-                    const pickedList = lootCorpseModal.items.filter((n) => lootCorpseModal.picked[n]);
-                    const tag = pickedList.length === 0 ? 'NONE' : `SEL:${pickedList.join('|')}`;
-                    if (combatActive && tag !== 'NONE') {
-                      setHasConfirmedTurn(true);
-                      setPlannedTacticalAction({
-                        type: 'melee',
-                        weaponName: `Saquear a ${lootCorpseModal.corpseName}`,
-                        targetId: lootCorpseModal.corpseId,
-                        targetName: lootCorpseModal.corpseName,
-                        count: 1,
-                        dmgFormula: '0',
-                        ba: 0,
-                      });
-                      sendToHost({
-                        type: 'PLAYER_CONFIRM_ACTION',
-                        payload: { action: { type: 'melee', weaponName: `Saquear a ${lootCorpseModal.corpseName}`, count: 1, dmgFormula: '0', ba: 0 } },
-                      });
-                    }
-                    sendToHost({
-                      type: 'PLAYER_LOOT_CORPSE',
-                      payload: { corpseId: lootCorpseModal.corpseId, itemName: tag, items: pickedList },
-                    });
-                    setLootCorpseModal(null);
-                  }}
-                >
-                  COGER LO SELECCIONADO
-                </button>
-                <button
-                  type="button"
-                  className="btn-action clickable"
-                  style={{ background: '#000', color: '#fff', justifyContent: 'center', padding: '8px' }}
-                  onClick={() => {
-                    if (combatActive) {
-                      setHasConfirmedTurn(true);
-                      setPlannedTacticalAction({
-                        type: 'melee',
-                        weaponName: `Saquear a ${lootCorpseModal.corpseName}`,
-                        targetId: lootCorpseModal.corpseId,
-                        targetName: lootCorpseModal.corpseName,
-                        count: 1,
-                        dmgFormula: '0',
-                        ba: 0,
-                      });
-                      sendToHost({
-                        type: 'PLAYER_CONFIRM_ACTION',
-                        payload: { action: { type: 'melee', weaponName: `Saquear a ${lootCorpseModal.corpseName}`, count: 1, dmgFormula: '0', ba: 0 } },
-                      });
-                    }
-                    sendToHost({
-                      type: 'PLAYER_LOOT_CORPSE',
-                      payload: { corpseId: lootCorpseModal.corpseId, itemName: 'ALL', items: lootCorpseModal.items },
-                    });
-                    setLootCorpseModal(null);
-                  }}
-                >
-                  COGER TODO
-                </button>
-                <button
-                  type="button"
-                  className="btn-action clickable btn-danger"
-                  style={{ justifyContent: 'center', padding: '8px' }}
-                  onClick={() => setLootCorpseModal(null)}
-                >
-                  DEJAR TODO
-                </button>
-              </div>
+              {lootCorpseModal.items.length === 0 ? (
+                <>
+                  <div className="italic text-muted" style={{ fontSize: '0.88rem', textAlign: 'center', padding: '10px 0' }}>
+                    Registras el cuerpo de {lootCorpseModal.corpseName}, pero no lleva objetos de valor ni equipo aprovechable.
+                  </div>
+                  <button
+                    type="button"
+                    className="btn-action clickable"
+                    style={{ background: '#000', color: '#fff', justifyContent: 'center', padding: '8px' }}
+                    onClick={() => setLootCorpseModal(null)}
+                  >
+                    CERRAR
+                  </button>
+                </>
+              ) : (
+                <>
+                  <div className="flex justify-between align-center">
+                    <div className="italic text-muted" style={{ fontSize: '0.8rem' }}>
+                      Marca lo que te llevas. Lo demás se queda en el cuerpo.
+                    </div>
+                    <button
+                      type="button"
+                      className="btn-mini clickable"
+                      onClick={() =>
+                        setLootCorpseModal((p) => {
+                          if (!p) return null;
+                          const allChecked = p.items.every((it) => it.checked);
+                          return { ...p, items: p.items.map((it) => ({ ...it, checked: !allChecked })) };
+                        })
+                      }
+                    >
+                      {lootCorpseModal.items.every((it) => it.checked) ? 'Ninguno' : 'Todos'}
+                    </button>
+                  </div>
+                  <div style={{ maxHeight: '220px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                    {lootCorpseModal.items.map((it, idx) => (
+                      <label key={`${it.name}_${idx}`} className="flex align-center justify-between gap-8 border-bottom pb-2 clickable">
+                        <span className="flex align-center gap-8">
+                          <input
+                            type="checkbox"
+                            checked={it.checked}
+                            onChange={(e) =>
+                              setLootCorpseModal((p) =>
+                                p
+                                  ? {
+                                      ...p,
+                                      items: p.items.map((row, rIdx) =>
+                                        rIdx === idx ? { ...row, checked: e.target.checked } : row
+                                      ),
+                                    }
+                                  : null
+                              )
+                            }
+                          />
+                          <span>{it.name}</span>
+                        </span>
+                        {it.weight > 0 && (
+                          <span className="text-muted" style={{ fontSize: '0.75rem' }}>
+                            {it.weight} mo
+                          </span>
+                        )}
+                      </label>
+                    ))}
+                  </div>
+                  <div className="flex-col gap-4 mt-4">
+                    <button
+                      type="button"
+                      className="btn-action clickable"
+                      style={{ background: '#1b5e20', color: '#fff', justifyContent: 'center', padding: '8px' }}
+                      onClick={() => {
+                        const pickedList = lootCorpseModal.items.filter((it) => it.checked).map((it) => it.name);
+                        if (pickedList.length === 0) {
+                          setLootCorpseModal(null);
+                          return;
+                        }
+                        const tag = `SEL:${pickedList.join('|')}`;
+                        if (effectiveCombatActive) {
+                          setHasConfirmedTurn(true);
+                          setPlannedTacticalAction({
+                            type: 'melee',
+                            weaponName: `Saquear a ${lootCorpseModal.corpseName}`,
+                            targetId: lootCorpseModal.corpseId,
+                            targetName: lootCorpseModal.corpseName,
+                            count: 1,
+                            dmgFormula: '0',
+                            ba: 0,
+                          });
+                          sendToHost({
+                            type: 'PLAYER_CONFIRM_ACTION',
+                            payload: { action: { type: 'melee', weaponName: `Saquear a ${lootCorpseModal.corpseName}`, count: 1, dmgFormula: '0', ba: 0 } },
+                          });
+                        }
+                        sendToHost({
+                          type: 'PLAYER_LOOT_CORPSE',
+                          payload: { corpseId: lootCorpseModal.corpseId, itemName: tag, items: pickedList },
+                        });
+                        setLootCorpseModal(null);
+                      }}
+                    >
+                      COGER LO SELECCIONADO ({lootCorpseModal.items.filter((it) => it.checked).length})
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-action clickable"
+                      style={{ background: '#000', color: '#fff', justifyContent: 'center', padding: '8px' }}
+                      onClick={() => {
+                        const allNames = lootCorpseModal.items.map((it) => it.name);
+                        if (effectiveCombatActive) {
+                          setHasConfirmedTurn(true);
+                          setPlannedTacticalAction({
+                            type: 'melee',
+                            weaponName: `Saquear a ${lootCorpseModal.corpseName}`,
+                            targetId: lootCorpseModal.corpseId,
+                            targetName: lootCorpseModal.corpseName,
+                            count: 1,
+                            dmgFormula: '0',
+                            ba: 0,
+                          });
+                          sendToHost({
+                            type: 'PLAYER_CONFIRM_ACTION',
+                            payload: { action: { type: 'melee', weaponName: `Saquear a ${lootCorpseModal.corpseName}`, count: 1, dmgFormula: '0', ba: 0 } },
+                          });
+                        }
+                        sendToHost({
+                          type: 'PLAYER_LOOT_CORPSE',
+                          payload: { corpseId: lootCorpseModal.corpseId, itemName: 'ALL', items: allNames },
+                        });
+                        setLootCorpseModal(null);
+                      }}
+                    >
+                      COGER TODO
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-action clickable btn-danger"
+                      style={{ justifyContent: 'center', padding: '8px' }}
+                      onClick={() => setLootCorpseModal(null)}
+                    >
+                      DEJAR TODO
+                    </button>
+                  </div>
+                </>
+              )}
             </div>
           </div>
         </div>
@@ -6436,57 +7228,127 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
         </div>
       )}
 
-      {char.hp <= 0 && char.maxHp > 0 && !deadDismissed && char.wizardCompleted && (
-        <div id="death-overlay" className="modal-overlay" style={{ zIndex: 100058, background: 'rgba(0,0,0,0.92)' }}>
+      {char.hp <= 0 && char.maxHp > 0 && char.wizardCompleted && (() => {
+        const isDying = Boolean(houseRules2026.deathsDoor) && char.hp > -10;
+        const isStabilized = isDying && Boolean(myCombatant?.isStabilized);
+        return (
           <div
+            id="death-overlay"
+            className="modal-overlay"
             style={{
-              background: '#111',
-              color: '#fff',
-              border: `3px solid ${edition === '2026' && houseRules2026.deathsDoor && char.hp > -10 ? '#b8860b' : '#b71c1c'}`,
-              padding: '24px',
-              maxWidth: '360px',
-              textAlign: 'center',
+              zIndex: 100058,
+              background: isDying ? 'rgba(0,0,0,0.95)' : '#050505',
             }}
           >
-            {edition === '2026' && houseRules2026.deathsDoor && char.hp > -10 ? (
-              <>
-                <h2 style={{ color: '#ffd54f', marginBottom: '8px' }}>AL BORDE DE LA MUERTE ({char.hp} PG)</h2>
-                <p className="italic" style={{ fontSize: '0.9rem', marginBottom: '14px' }}>
-                  Regla opcional OSE 2026: estás inconsciente entre 0 y -9 PG, perdiendo 1 PG por asalto hasta recibir curación o alcanzar -10 PG.
-                </p>
-              </>
-            ) : (
-              <>
-                <h2 style={{ color: '#ff5252', marginBottom: '8px' }}>PERSONAJE DERROTADO ({char.hp} PG)</h2>
-                <p className="italic" style={{ fontSize: '0.9rem', marginBottom: '14px' }}>
-                  Tus Puntos de Golpe han llegado al límite letal. Según las reglas de OSE, el personaje ha muerto.
-                </p>
-              </>
-            )}
-            <div className="flex gap-6 justify-center">
-              <button
-                type="button"
-                className="btn-action clickable"
-                style={{ background: '#1b5e20', color: '#fff', padding: '8px 12px' }}
-                onClick={() => {
-                  setChar((p) => ({ ...p, hp: 1 }));
-                  setDeadDismissed(true);
-                }}
-              >
-                {edition === '2026' && houseRules2026.deathsDoor && char.hp > -10 ? 'Estabilizar (1 PG)' : 'Revivir (1 PG)'}
-              </button>
-              <button
-                type="button"
-                className="btn-action clickable"
-                style={{ background: '#fff', color: '#000', padding: '8px 12px' }}
-                onClick={() => setDeadDismissed(true)}
-              >
-                Ver Ficha
-              </button>
+            <div
+              style={{
+                background: isDying ? '#111111' : '#09090b',
+                color: '#f5f5f5',
+                border: `3px solid ${isStabilized ? '#94a3b8' : isDying ? '#b8860b' : '#3f3f46'}`,
+                padding: '28px 24px',
+                maxWidth: '360px',
+                width: '90vw',
+                textAlign: 'center',
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                gap: '12px',
+                boxShadow: '0 16px 48px rgba(0,0,0,0.95)',
+              }}
+            >
+              {isDying ? (
+                <>
+                  <div
+                    style={{
+                      width: '68px',
+                      height: '68px',
+                      borderRadius: '50%',
+                      background: isStabilized ? '#e2e8f0' : '#fef3c7',
+                      border: `3px solid ${isStabilized ? '#64748b' : '#b8860b'}`,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                    }}
+                    aria-hidden="true"
+                  >
+                    <svg viewBox="0 0 24 24" width="40" height="40">
+                      <path
+                        d="M12 2C7.6 2 4 5.4 4 9.7c0 2.7 1.4 5.1 3.5 6.4V19a1 1 0 0 0 1 1h1.2v-2h1.5v2h1.6v-2h1.5v2h1.2a1 1 0 0 0 1-1v-2.9c2.1-1.3 3.5-3.7 3.5-6.4C20 5.4 16.4 2 12 2zm-3.2 9.8a1.7 1.7 0 1 1 0-3.4 1.7 1.7 0 0 1 0 3.4zm6.4 0a1.7 1.7 0 1 1 0-3.4 1.7 1.7 0 0 1 0 3.4zm-3.2 1.2l1.2 2h-2.4l1.2-2z"
+                        fill="#09090b"
+                      />
+                    </svg>
+                  </div>
+                  <h2
+                    style={{
+                      color: isStabilized ? '#e2e8f0' : '#ffd54f',
+                      margin: 0,
+                      fontFamily: 'var(--font-display)',
+                      letterSpacing: '0.06em',
+                      fontSize: '1.7rem',
+                    }}
+                  >
+                    {isStabilized ? `ESTABILIZADO (${char.hp} PG)` : `AL BORDE DE LA MUERTE (${char.hp} PG)`}
+                  </h2>
+                  <p className="italic" style={{ fontSize: '0.9rem', margin: 0, lineHeight: 1.42, color: '#d4d4d8' }}>
+                    {isStabilized
+                      ? 'Un compañero ha detenido la hemorragia. Permaneces inconsciente y a salvo de desangrarte hasta recibir curación.'
+                      : 'Estás inconsciente y pierdes 1 PG por asalto hasta -10 PG. Solo otro compañero puede estabilizarte gastando su turno junto a tu ficha (automático, sin tirada).'}
+                  </p>
+                </>
+              ) : (
+                <>
+                  <div
+                    style={{
+                      width: '92px',
+                      height: '92px',
+                      borderRadius: '50%',
+                      background: '#f5f5f5',
+                      border: '4px solid #27272a',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      boxShadow: '0 0 28px rgba(255,255,255,0.12)',
+                    }}
+                    aria-hidden="true"
+                  >
+                    <svg viewBox="0 0 24 24" width="58" height="58">
+                      <path
+                        d="M12 2C7.6 2 4 5.4 4 9.7c0 2.7 1.4 5.1 3.5 6.4V19a1 1 0 0 0 1 1h1.2v-2h1.5v2h1.6v-2h1.5v2h1.2a1 1 0 0 0 1-1v-2.9c2.1-1.3 3.5-3.7 3.5-6.4C20 5.4 16.4 2 12 2zm-3.2 9.8a1.7 1.7 0 1 1 0-3.4 1.7 1.7 0 0 1 0 3.4zm6.4 0a1.7 1.7 0 1 1 0-3.4 1.7 1.7 0 0 1 0 3.4zm-3.2 1.2l1.2 2h-2.4l1.2-2z"
+                        fill="#09090b"
+                      />
+                    </svg>
+                  </div>
+                  <h2
+                    style={{
+                      color: '#ffffff',
+                      margin: 0,
+                      fontFamily: 'var(--font-display)',
+                      letterSpacing: '0.12em',
+                      fontSize: '2.1rem',
+                      lineHeight: 1.05,
+                    }}
+                  >
+                    HAS MUERTO
+                  </h2>
+                  <p className="italic" style={{ fontSize: '0.92rem', margin: 0, lineHeight: 1.42, color: '#a1a1aa' }}>
+                    Tus Puntos de Golpe han llegado al límite letal ({char.hp} PG). Tu aventura ha terminado.
+                  </p>
+                </>
+              )}
+              {simActive && (
+                <button
+                  type="button"
+                  className="btn-action clickable"
+                  style={{ background: '#27272a', color: '#f5f5f5', border: '1px solid #52525b', padding: '7px 14px', marginTop: '6px', fontSize: '0.82rem' }}
+                  onClick={() => startDevSimulation(simStatus?.preset)}
+                >
+                  Reiniciar simulación
+                </button>
+              )}
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {showMoraleModal && (
         <div className="modal-overlay" style={{ zIndex: 100046 }} onClick={(e) => { if (e.target === e.currentTarget) setShowMoraleModal(false); }}>
@@ -6708,8 +7570,132 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
       )}
       </div>
 
+      {pendingSavePrompt && (() => {
+        const idx = getSaveCodeIndex(pendingSavePrompt.saveType);
+        const target = baseSaves[idx] ?? 15;
+        const wisMod =
+          pendingSavePrompt.saveType === 'V' || pendingSavePrompt.saveType === 'H'
+            ? getWisdomSaveMod(effAbilities.sab)
+            : 0;
+        const totalMod = pendingSavePrompt.saveMod + wisMod + buffSave;
+
+        const handleRollPromptSave = () => {
+          const d20 = Math.floor(Math.random() * 20) + 1;
+          const total = d20 + totalMod;
+          const passed = total >= target;
+          const prompt = pendingSavePrompt;
+          setPendingSavePrompt(null);
+          setDiceNarrative({
+            id: `sv_${Date.now()}`,
+            title: `Salvación · ${prompt.title}`,
+            breakdown: `${getSaveCodeLabel(prompt.saveType)}\n1d20 (${d20})${totalMod !== 0 ? ` ${OSE.fS(totalMod)}` : ''} = ${total} vs ${target}+`,
+            finalResult: passed ? '¡SALVADO!' : 'FALLO EN SALVACIÓN',
+            statusType: passed ? 'success' : 'failure',
+            dice: [{ faces: 20, result: d20 }],
+          });
+          sendToHost({
+            type: 'SAVE_RESULT',
+            payload: {
+              promptId: prompt.promptId,
+              combatantId: prompt.combatantId,
+              roll: d20,
+              mod: totalMod,
+              total,
+              target,
+              passed,
+            },
+          });
+        };
+
+        return (
+          <div className="modal-overlay" style={{ zIndex: 100080, background: 'rgba(0,0,0,0.78)', padding: '12px' }}>
+            <div
+              style={{
+                width: '100%',
+                maxWidth: '400px',
+                background: '#fff',
+                color: '#000',
+                border: '3px solid #991b1b',
+                boxShadow: '0 10px 30px rgba(0,0,0,0.5)',
+                overflow: 'hidden',
+                fontFamily: 'var(--font-body)',
+              }}
+            >
+              <div
+                style={{
+                  background: '#991b1b',
+                  color: '#fff',
+                  padding: '9px 12px',
+                  fontFamily: 'var(--font-display)',
+                  fontSize: '1.05rem',
+                  letterSpacing: '0.05em',
+                  textTransform: 'uppercase',
+                }}
+              >
+                TIRADA DE SALVACIÓN REQUERIDA
+              </div>
+              <div style={{ padding: '14px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                <div style={{ fontWeight: 'bold', fontSize: '1.02rem' }}>{pendingSavePrompt.title}</div>
+                <div style={{ fontSize: '0.84rem', color: '#333' }}>
+                  Origen: <strong>{pendingSavePrompt.sourceName}</strong>
+                </div>
+                {pendingSavePrompt.summary && (
+                  <div
+                    style={{
+                      fontSize: '0.83rem',
+                      background: '#fef2f2',
+                      border: '1px solid #fecaca',
+                      padding: '8px 10px',
+                      color: '#7f1d1d',
+                    }}
+                  >
+                    {pendingSavePrompt.summary}
+                  </div>
+                )}
+                <div
+                  style={{
+                    background: '#f8fafc',
+                    border: '1.5px solid #000',
+                    padding: '9px 10px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '3px',
+                    fontSize: '0.85rem',
+                  }}
+                >
+                  <div>
+                    Categoría: <strong>{getSaveCodeLabel(pendingSavePrompt.saveType)}</strong>
+                  </div>
+                  <div>
+                    Objetivo en ficha: <strong>{target}+</strong> (con modificador{' '}
+                    <strong>{totalMod >= 0 ? `+${totalMod}` : totalMod}</strong>)
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="btn-rest"
+                  style={{
+                    width: '100%',
+                    justifyContent: 'center',
+                    padding: '12px',
+                    background: '#991b1b',
+                    color: '#fff',
+                    borderColor: '#000',
+                    fontSize: '0.96rem',
+                  }}
+                  onClick={handleRollPromptSave}
+                >
+                  TIRAR 1d20 DE SALVACIÓN
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
       <DiceOverlay
         narrative={diceNarrative}
+        combatants={combatants}
         onClose={() => {
           setDiceNarrative(null);
           if (simActive && simRef.current) {

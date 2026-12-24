@@ -1095,7 +1095,7 @@ export function detectCharacterWeapons(char: CharacterState): {
     // Light sources: allow Antorcha (1d4) as a melee weapon, skip linterna/aceite-lamp containers
     if (isLightSourceItem(rawInput) && !/\bantorchas?\b/.test(lowerN)) continue;
 
-    if (/\b(flechas?|saetas?|virotes?|piedras?|carcaj|estuche|proyectiles?)\b/.test(lowerN)) continue;
+    if (/\b(flechas?|saetas?|virotes?|piedras?|carcaj|estuche|proyectiles?|clavos?)\b/.test(lowerN)) continue;
     if (/armadura|cota|cuero|malla|placas|escudo/.test(lowerN)) continue;
 
     let dmgFormula: string | null = null;
@@ -1231,6 +1231,52 @@ export function detectCharacterWeapons(char: CharacterState): {
   return { melee, missile };
 }
 
+function getWeaponExpectedDamage(dmg: string, bonus = 0, extraDmg = 0): number {
+  const clean = String(dmg || '').replace(/\s+/g, '').toLowerCase();
+  const m = clean.match(/^(\d*)d(\d+)([+-]\d+)?$/);
+  if (!m) return 1 + bonus + extraDmg;
+  const count = Math.max(1, parseInt(m[1] || '1', 10));
+  const faces = Math.max(2, parseInt(m[2], 10));
+  const mod = m[3] ? parseInt(m[3], 10) : 0;
+  return count * ((faces + 1) / 2) + mod + bonus + extraDmg;
+}
+
+export function pickOptimalMeleeWeapon(melee: DetectedWeaponOption[]): DetectedWeaponOption | undefined {
+  const armed = melee.filter((w) => w.name !== 'Desarmado (1d2)' && w.availableCount > 0);
+  if (armed.length === 0) return melee[0];
+  return [...armed].sort((a, b) => {
+    const scoreA =
+      getWeaponExpectedDamage(a.dmg, a.bonus, a.extraDmg) -
+      (/\bantorcha\b/i.test(a.name) ? 3 : 0) -
+      (a.isThrown ? 0.2 : 0);
+    const scoreB =
+      getWeaponExpectedDamage(b.dmg, b.bonus, b.extraDmg) -
+      (/\bantorcha\b/i.test(b.name) ? 3 : 0) -
+      (b.isThrown ? 0.2 : 0);
+    return scoreB - scoreA;
+  })[0];
+}
+
+export function pickOptimalMissileWeapon(
+  missile: DetectedWeaponOption[],
+  equipment: EquipmentItem[]
+): DetectedWeaponOption | undefined {
+  if (missile.length === 0) return undefined;
+  const usable = missile.filter((w) => {
+    if (w.availableCount <= 0) return false;
+    if (w.reqAmmo) return getItemCountInInventory(equipment, w.reqAmmo) > 0;
+    return true;
+  });
+  const pool = usable.length > 0 ? usable : missile;
+  const nonConsumable = pool.filter((w) => !/\b(aceite|agua bendita)\b/i.test(w.name));
+  const rankedPool = nonConsumable.length > 0 ? nonConsumable : pool;
+  return [...rankedPool].sort((a, b) => {
+    const scoreA = getWeaponExpectedDamage(a.dmg, a.bonus, a.extraDmg) + (a.isMissileOnly ? 0.3 : 0);
+    const scoreB = getWeaponExpectedDamage(b.dmg, b.bonus, b.extraDmg) + (b.isMissileOnly ? 0.3 : 0);
+    return scoreB - scoreA;
+  })[0];
+}
+
 export function isSlowWeapon(weaponName: string): boolean {
   const key = stripAccents(weaponName);
   return SLOW_WEAPONS.some((w) => key.includes(w));
@@ -1292,13 +1338,17 @@ export function parseMonsterAttacks(attackString: string | null | undefined): Mo
     const countMatch = clean.match(/^(\d+)\s*[x×]\s*/i);
     const count = countMatch ? Math.max(1, parseInt(countMatch[1], 10)) : 1;
 
+    const isBreathLike = /\b(aliento|mirada|aura\s+de|escupitajo|canto)\b/i.test(clean);
     const dmgParenMatch = clean.match(/\(([^)]*\d+d\d+[^)]*)\)/i);
     const dmgBareMatch = clean.match(/\b(\d*d\d+(?:\s*[+-]\s*\d+)?)\b/i);
+    const hasExplicitDice = Boolean(dmgParenMatch || dmgBareMatch);
     const dmg = dmgParenMatch
       ? dmgParenMatch[1].replace(/\s/g, '').match(/\d*d\d+(?:[+-]\d+)?/i)?.[0] || '1d6'
       : dmgBareMatch
         ? dmgBareMatch[1].replace(/\s/g, '')
-        : '1d6';
+        : isBreathLike
+          ? 'Especial'
+          : '1d6';
 
     const bonusMatch = clean.match(/\(\s*([+-]\s*\d+)\s*\)/);
     const bonus = bonusMatch ? parseInt(bonusMatch[1].replace(/\s/g, ''), 10) : 0;
@@ -1306,7 +1356,7 @@ export function parseMonsterAttacks(attackString: string | null | undefined): Mo
     const isMissile = /arco|flecha|ballesta|honda|roca|proyectil|aliento|escupitajo|distancia|lanzada|arrojad|arrojo|jabalina|mirada/i.test(
       clean
     );
-    const isMelee = !isMissile;
+    const isMelee = !isMissile && !isBreathLike;
 
     let name = clean
       .replace(/\([^)]*\)/g, '')
@@ -1316,12 +1366,15 @@ export function parseMonsterAttacks(attackString: string | null | undefined): Mo
       .trim();
     if (!name) name = 'Ataque';
 
+    const displayDmg = hasExplicitDice ? dmg : isBreathLike ? 'Especial' : dmg;
+
     attacks.push({
-      name: `${count > 1 ? `${count}× ` : ''}${name} (${dmg})`,
-      dmg,
+      name: `${count > 1 ? `${count}× ` : ''}${name} (${displayDmg})`,
+      dmg: displayDmg,
       count,
       isMelee,
       isMissile,
+      isSpecialArea: isBreathLike,
       bonus,
     });
   }
@@ -1711,6 +1764,136 @@ export function parseMonsterSpeed(speedString: string | number | null | undefine
   return !isNaN(directNum) && directNum > 0 ? Math.round(directNum / 3) : 40;
 }
 
+export function parseMonsterExplorationSpeed(speedString: string | number | null | undefined): number {
+  if (typeof speedString === 'number') return speedString > 0 ? Math.round(speedString * 3) : 120;
+  if (!speedString || typeof speedString !== 'string') return 120;
+  const directNum = parseInt(speedString.trim(), 10);
+  if (!isNaN(directNum) && directNum >= 0) return directNum;
+  return parseMonsterSpeed(speedString) * 3;
+}
+
+export function getCombatantExplorationSpeed(c: {
+  explorationSpeedFeet?: number;
+  movementTotal?: number;
+  speedFeet?: number;
+}): number {
+  if (typeof c.explorationSpeedFeet === 'number' && c.explorationSpeedFeet >= 0) {
+    return c.explorationSpeedFeet;
+  }
+  const combat = typeof c.movementTotal === 'number' ? c.movementTotal : c.speedFeet || 0;
+  return Math.max(0, combat * 3);
+}
+
+export interface FleeEvaluation {
+  canEscape: boolean;
+  reason: 'dead_or_incapacitated' | 'no_pursuers' | 'faster_than_pursuers' | 'outpaced_by_pursuers';
+  moverSpeed: number;
+  fastestPursuerName?: string;
+  fastestPursuerSpeed?: number;
+}
+
+/**
+ * Official OSE Fleeing / Evasion speed-comparison rule:
+ * Compare the fleeing combatant's movement speed against all active conscious non-fleeing opposing pursuers.
+ * Escape succeeds automatically ONLY if no active pursuers remain or if the fleeing combatant is strictly faster
+ * than the fastest active pursuer; otherwise pursuit succeeds and they cannot automatically flee.
+ */
+export function evaluateFleeAttempt(
+  mover: {
+    id: string;
+    isPc: boolean;
+    isNpcAlly?: boolean;
+    isDead: boolean;
+    isAtDeathsDoor?: boolean;
+    hp: number;
+    isAsleep: boolean;
+    isParalyzed: boolean;
+    isPetrified: boolean;
+    explorationSpeedFeet?: number;
+    movementTotal: number;
+    speedFeet: number;
+  },
+  list: Array<{
+    id: string;
+    name: string;
+    isPc: boolean;
+    isNpcAlly?: boolean;
+    isRevealed: boolean;
+    isDead: boolean;
+    isAtDeathsDoor?: boolean;
+    hp: number;
+    isAsleep: boolean;
+    isParalyzed: boolean;
+    isPetrified: boolean;
+    isFleeing: boolean;
+    hasFled?: boolean;
+    explorationSpeedFeet?: number;
+    movementTotal: number;
+    speedFeet: number;
+  }>
+): FleeEvaluation {
+  const moverSpeed = getCombatantExplorationSpeed(mover);
+  if (
+    mover.isDead ||
+    mover.isAtDeathsDoor ||
+    mover.hp <= 0 ||
+    mover.isAsleep ||
+    mover.isParalyzed ||
+    mover.isPetrified ||
+    moverSpeed <= 0
+  ) {
+    return { canEscape: false, reason: 'dead_or_incapacitated', moverSpeed };
+  }
+
+  const moverSide = mover.isPc || Boolean(mover.isNpcAlly);
+  const pursuers = list.filter(
+    (o) =>
+      o.id !== mover.id &&
+      (o.isPc || Boolean(o.isNpcAlly)) !== moverSide &&
+      (o.isPc || Boolean(o.isRevealed)) &&
+      !o.isDead &&
+      !o.isAtDeathsDoor &&
+      o.hp > 0 &&
+      !o.isAsleep &&
+      !o.isParalyzed &&
+      !o.isPetrified &&
+      !o.isFleeing &&
+      !o.hasFled
+  );
+
+  if (pursuers.length === 0) {
+    return { canEscape: true, reason: 'no_pursuers', moverSpeed };
+  }
+
+  let fastest = pursuers[0];
+  let fastestSpeed = getCombatantExplorationSpeed(fastest);
+  for (let i = 1; i < pursuers.length; i++) {
+    const sp = getCombatantExplorationSpeed(pursuers[i]);
+    if (sp > fastestSpeed) {
+      fastestSpeed = sp;
+      fastest = pursuers[i];
+    }
+  }
+
+  if (moverSpeed > fastestSpeed) {
+    return {
+      canEscape: true,
+      reason: 'faster_than_pursuers',
+      moverSpeed,
+      fastestPursuerName: fastest.name,
+      fastestPursuerSpeed: fastestSpeed,
+    };
+  }
+
+  return {
+    canEscape: false,
+    reason: 'outpaced_by_pursuers',
+    moverSpeed,
+    fastestPursuerName: fastest.name,
+    fastestPursuerSpeed: fastestSpeed,
+  };
+}
+
 export function buildHdFormulaFromDg(dgRaw: string): string | null {
   if (!dgRaw) return null;
   let clean = String(dgRaw).replace(/\(.*?\)/g, '').replace(/\*/g, '').trim();
@@ -1858,7 +2041,11 @@ export function getItemCountInInventory(equipment: EquipmentItem[], keyword: str
 
 export function hasItemInInventory(equipment: EquipmentItem[], keyword: string): boolean {
   const kw = String(keyword || '').toLowerCase();
-  return equipment.some((item) => item.name.trim().toLowerCase().includes(kw));
+  return equipment.some(
+    (item) =>
+      item.name.trim().toLowerCase().includes(kw) ||
+      (item.notes || '').trim().toLowerCase().includes(kw)
+  );
 }
 
 export function deductItemFromEquipment(equipment: EquipmentItem[], keyword: string, qty = 1): EquipmentItem[] {

@@ -17,6 +17,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "6 (guardia: 13, reina: 25)",
     na: "1d6 (5d6)",
     tt: "Miel",
+    gridSize: 1,
     notas: [
       "Agresiva: Suele atacar a cualquier objetivo cercano. Ataca a cualquier intruso a 30’ de su colmena.",
       "Muere tras atacar: Si consigue impactar con su aguijón, la abeja asesina muere.",
@@ -40,6 +41,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "1.200",
     na: "1 (1)",
     tt: "",
+    gridSize: 1,
     notas: [
       "Rastrear: Sin fallo.",
       "Sorpresa: Con un resultado de 1 a 5, a menos que el objetivo pueda detectar criaturas invisibles.",
@@ -59,6 +61,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "10",
     na: "1d8 (1d20)",
     tt: "U",
+    gridSize: 1,
     notas: [
       "Líder: Los grupos de 4+ acólitos están liderados por un clérigo de mayor nivel (1d10: 1-4: Nv.2, 5-7: Nv.3, 8-9: Nv.4, 10: Nv.5). Elige o tira al azar los hechizos del líder."
     ]
@@ -76,6 +79,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "75",
     na: "0 (3d10)",
     tt: "",
+    gridSize: 2,
     notas: [
       "Estampida: Ver entrada principal."
     ]
@@ -93,6 +97,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "35",
     na: "0 (3d10)",
     tt: "",
+    gridSize: 1,
     notas: [
       "Estampida: Ver entrada principal."
     ]
@@ -110,6 +115,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "10/20",
     na: "0 (3d10)",
     tt: "",
+    gridSize: 1,
     notas: [
       "Estampida: Ver entrada principal."
     ]
@@ -127,6 +133,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "25",
     na: "1d4 (1d4)",
     tt: "U",
+    gridSize: 1,
     notas: [
       "Emboscada: Ataca a sus víctimas dejándose caer desde arriba.",
       "Sorpresa: Con 1-4 gracias a su camuflaje.",
@@ -147,6 +154,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "125",
     na: "1d3 (1d3)",
     tt: "U",
+    gridSize: 2,
     notas: [
       "Veneno: La víctima debe hacer una tirada de salvación contra veneno o se pondrá a bailar durante 2d6 turnos. El veneno causa espasmos dolorosos que se asemejan a una danza macabra.",
       "Contagioso: Cualquiera que vea bailar a la víctima debe hacer una tirada de salvación contra hechizos o comenzará a bailar de la misma forma, imitando a la víctima envenenada.",
@@ -166,6 +174,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "50",
     na: "1d3 (1d3)",
     tt: "U",
+    gridSize: 1,
     notas: [
       "Veneno: Causa la muerte en 1 turno (tirada de salvación contra veneno).",
       "Telarañas: Las criaturas atrapadas en las telarañas se enredan y no pueden moverse. Dependen de su Fuerza para liberarse: 2d4 turnos en el caso de la fuerza de un humano común; 4 rondas si la fuerza es mayor de 18; 2 rondas en el caso de criaturas con fuerza gigantesca. Las telarañas pueden ser destruidas con fuego en dos rondas. Todas las criaturas atrapadas en la telaraña sufren 1d6 puntos de daño por las llamas."
@@ -184,6 +193,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "6.250",
     na: "0 (1d3)",
     tt: "V",
+    gridSize: 4,
     notas: [
       "Engullir: Si se supera por 4 o más el resultado necesario para golpear al objetivo en una tirada de ataque, el cachalote se traga una criatura de tamaño humano (o más pequeña). Dentro del vientre del cachalote: sufre 3d6 de daño por ronda (hasta que el cachalote muere); puede atacar con un arma afilada con -4 a impactar; cuerpo digerido en 6 turnos tras su muerte.",
       "Embestir barcos: 10% de probabilidades de atacar a barcos cercanos."
@@ -202,6 +212,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "1.100",
     na: "0 (1d4)",
     tt: "Cuerno",
+    gridSize: 2,
     notas: [
       "Cuerno: Tiene un valor de 1d6 × 1.000 mo. Los rumores dicen que el cuerno de un narval vibra cuando el mal acecha."
     ]
@@ -219,6 +230,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "275",
     na: "0 (1d6)",
     tt: "V",
+    gridSize: 2,
     notas: [
       "Engullir: Una tirada de ataque de 20 indica que la orca se traga a una víctima del tamaño de un mediano o similar. Dentro del vientre de la ballena: sufre 1d6 de daño por ronda (hasta que la ballena muere); puede atacar con un arma afilada con -4 a impactar; se ahoga tras 10 rondas; cuerpo digerido en 6 turnos tras su muerte."
     ]
@@ -236,6 +248,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "10",
     na: "1d8 (3d10)",
     tt: "U (A)",
+    gridSize: 1,
     notas: [
       "Engaño: Usa un disfraz o el engaño para sorprender a sus víctimas.",
       "Líder: Puede tener un líder de nivel 2 o más (cualquier clase humana).",
@@ -255,6 +268,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "10",
     na: "0 (1d4 × 10)",
     tt: "A",
+    gridSize: 1,
     notas: [
       "Infantería: La mitad del grupo tiene: armadura de cuero, escudo, espada, arco corto.",
       "Caballería: La otra mitad va montada en caballos de monta y tiene: cota de malla, escudo, espada.",
@@ -276,6 +290,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "950",
     na: "1d6 (1d6)",
     tt: "F",
+    gridSize: 2,
     notas: [
       "Sorpresa: Los personajes sorprendidos por un basilisco son víctimas de su mirada.",
       "Toque petrificante: Cualquiera tocado por un basilisco se convierte en piedra (tirada de salvación contra petrificación).",
@@ -297,6 +312,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "19",
     na: "1d6 (3d10)",
     tt: "P (B)",
+    gridSize: 1,
     notas: [
       "Ira de batalla: +2 a impactar a humanos y humanoides (como orcos y goblins). Esta ira a veces les hace atacar a sus aliados.",
       "Botín: Solo tienen TT B cuando se encuentran en tierras salvajes."
@@ -315,6 +331,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "500",
     na: "1d4 (1d4)",
     tt: "D",
+    gridSize: 2,
     notas: [
       "Distorsión: Aparece a 3’ de su ubicación real, los atacantes tienen -2 a impactar.",
       "Bonificación a la salvación: +2 a todas las salvaciones.",
@@ -334,6 +351,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "10",
     na: "0 (ver notas)",
     tt: "A",
+    gridSize: 1,
     notas: [
       "Barcos y tripulación: Depende de dónde se encuentren. Ríos o lagos: 1d8 barcos fluviales (con 1d2 × 10 bucaneros cada uno); aguas costeras: 1d6 galeras pequeñas (con 1d3+1 × 10 bucaneros cada una); cualquiera: 1d4 drakkars (con 1d3+2 × 10 bucaneros cada uno); océano: 1d3 barcos de guerra pequeños (con 1d5+3 × 10 bucaneros cada uno). (Ver Fantasía clásica: reglas de género para todos los detalles sobre los barcos).",
       "Equipo: El 60% lleva armadura de cuero, espada; el 30%, armadura de cuero, espada, ballesta; el 10%, cota de malla, espada, ballesta.",
@@ -356,6 +374,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "35",
     na: "0 (0)",
     tt: "",
+    gridSize: 1,
     notas: [
       "Carga: Cuando no está cuerpo a cuerpo. Requiere un movimiento sin obstáculos de al menos 20 yardas. La lanza de su jinete causa el doble de daño. El caballo no puede atacar mientras carga.",
       "Cuerpo a cuerpo: Cuando está cuerpo a cuerpo, tanto el jinete como el caballo pueden atacar.",
@@ -376,6 +395,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "20",
     na: "0 (0)",
     tt: "",
+    gridSize: 1,
     notas: [
       "Doméstico: No se encuentra en la naturaleza.",
       "Bestia de carga: Transporta hasta 3.000 monedas sin carga; y hasta 6.000 con movimiento reducido a la mitad."
@@ -394,6 +414,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "35",
     na: "0 (0)",
     tt: "",
+    gridSize: 1,
     notas: [
       "No combatiente: Huye al ser atacado.",
       "Doméstico: No se encuentra en la naturaleza.",
@@ -413,6 +434,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "20",
     na: "0 (1d10 × 10)",
     tt: "",
+    gridSize: 1,
     notas: [
       "Estampida: Las manadas de 20 o más animales pueden pisotear a los que se encuentren en su camino. Probabilidad de éxito de 3 entre 4 cada ronda. +4 a impactar contra criaturas de tamaño humano o más pequeñas. 1d20 de daño.",
       "Domar: Pueden ser domados como monturas (caballo de montar)."
@@ -431,6 +453,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "500",
     na: "1d3 (1d3)",
     tt: "B",
+    gridSize: 3,
     notas: [
       "Engullir: Con una tirada de ataque de 19 o más. Dentro del vientre del monstruo, la víctima sufre 1d8 de daño por ronda (hasta que la caecilia muere); puede atacar con una daga con -4 a impactar; cuerpo digerido en 6 turnos tras su muerte."
     ]
@@ -448,6 +471,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "275",
     na: "0 (1d4)",
     tt: "V",
+    gridSize: 2,
     notas: [
       "Aplastar barcos: 25% de probabilidades de usar sus 2 tentáculos grandes para envolver un barco, causando 1d10 de puntos de daño al casco. Cuando los tentáculos grandes están agarrando un barco, su pico inflige 2 puntos de daño al casco automáticamente en las rondas siguientes.",
       "Agarrar a la tripulación: 75% de probabilidades de agarrar a la tripulación en la cubierta y arrastrarlos al agua para ser comidos.",
@@ -470,6 +494,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "20",
     na: "0 (2d4)",
     tt: "",
+    gridSize: 1,
     notas: [
       "Malhumorado: Muerde o patea a las criaturas en su camino, incluso a su dueño.",
       "Agua: Puede sobrevivir 2 semanas sin agua si ha bebido lo suficiente.",
@@ -491,6 +516,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "35",
     na: "1d2 (1d6)",
     tt: "",
+    gridSize: 2,
     notas: [
       "Hambriento: Ataca a cualquier criatura que se mueva."
     ]
@@ -508,6 +534,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "75",
     na: "0 (2d10)",
     tt: "A",
+    gridSize: 2,
     notas: [
       "Armas: Arcos, garrotes, alabardas.",
       "Guarida: Escondida en densos bosques, al final de un largo y protegido camino.",
@@ -527,6 +554,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "35",
     na: "1d8 (0)",
     tt: "",
+    gridSize: 1,
     notas: [
       "Chillido: Provocado por la luz (hasta 60’ de distancia) o el movimiento (hasta 30’). El chillido dura 1d3 rondas. Durante cada ronda que dure el chillido, hay un 50% de probabilidades de que un monstruo errante se vea atraído (llega en 2d6 rondas)."
     ]
@@ -544,6 +572,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "2.300",
     na: "1 (1d4)",
     tt: "E + 5.000 mo",
+    gridSize: 2,
     notas: [
       "Penalización al ataque: -2 a todas sus tiradas de ataque, debido a la limitada percepción de profundidad.",
       "Lanzar roca: Hasta 200’.",
@@ -564,6 +593,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "6",
     na: "2d4 (1d8)",
     tt: "",
+    gridSize: 1,
     notas: [
       "Veneno: Hace que su víctima enferme horriblemente durante diez días (tirada de salvación contra veneno); no puede realizar ninguna actividad física excepto moverse (a mitad de su movimiento)."
     ]
@@ -581,6 +611,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "50",
     na: "1 (1)",
     tt: "",
+    gridSize: 1,
     notas: [
       "Camuflarse con la piedra: Difícil de distinguir de una piedra húmeda.",
       "Ácido: Tras un ataque exitoso, se pega a su víctima y echa ácido. El ácido destruye inmediatamente cualquier armadura normal e inflige 2d8 de daño cada ronda. La armadura mágica se disuelve en un turno.",
@@ -600,6 +631,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "1.600",
     na: "1 (0)",
     tt: "",
+    gridSize: 2,
     notas: [
       "Inmunidad: Solo los ataques de fuego pueden dañarle.",
       "División: Cualquier ataque que no sea de fuego (incluso hechizos) hace que la masa se divida. Cada impacto crea un cieno de 2DG que hace 1d8 de daño.",
@@ -621,6 +653,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "16",
     na: "1d4 (1d12)",
     tt: "V",
+    gridSize: 1,
     notas: [
       "Hechizos: Cada individuo conoce un hechizo arcano de nivel 1. El Árbitro lo puede elegir o determinarlo al azar.",
       "Maestro: El 50% de los grupos están liderados por un mago de nivel 3. El maestro conoce dos hechizos de nivel 1 y un hechizo de nivel 2. El Árbitro lo puede elegir o determinarlo al azar."
@@ -639,6 +672,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "425",
     na: "1d4 (1d8)",
     tt: "D",
+    gridSize: 1,
     notas: [
       "Petrificación: Cualquiera tocado se convierte en piedra (tirada de salvación contra petrificación)."
     ]
@@ -656,6 +690,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "20",
     na: "0 (1d8)",
     tt: "",
+    gridSize: 1,
     notas: [
       "Frenesí: Atraídos por el olor de la sangre o movimientos bruscos en el agua."
     ]
@@ -673,6 +708,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "1.350",
     na: "0 (1d3)",
     tt: "",
+    gridSize: 3,
     notas: [
       "Frenesí: Atraídos por el olor de la sangre o movimientos bruscos en el agua."
     ]
@@ -690,6 +726,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "275",
     na: "0 (1d4)",
     tt: "",
+    gridSize: 2,
     notas: [
       "Frenesí: Atraídos por el olor de la sangre o movimientos bruscos en el agua."
     ]
@@ -711,6 +748,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "125",
     na: "1d4 (1d6)",
     tt: "V",
+    gridSize: 2,
     notas: [
       "Infravisión: 30’.",
       "Chupar sangre: Con un ataque exitoso, se adhiere a la víctima y le chupa la sangre: 2d4 de puntos de daño automáticos por ronda.",
@@ -732,6 +770,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "10",
     na: "1d8 (3d6)",
     tt: "U + V",
+    gridSize: 1,
     notas: [
       "Equipo: Suelen llevar: hacha de mano, espada, escudo, pieles (equivalente a una armadura de cuero).",
       "Mulas: En tierras salvajes, tienen 1d4 mulas cargadas con mercancías (artículos de madera tallada, pieles, especias, etc.)."
@@ -750,6 +789,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "125",
     na: "1 (0)",
     tt: "V",
+    gridSize: 1,
     notas: [
       "Sorpresa: Con un resultado de 1-4, debido que es casi invisible.",
       "Parálisis: Durante 2d4 rondas (tirada de salvación contra parálisis).",
@@ -770,6 +810,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "850",
     na: "1 (1)",
     tt: "",
+    gridSize: 2,
     notas: [
       "Inmune a daño normal: Solo puede ser dañado por ataques mágicos.",
       "Poderes mágicos: Cada uno puede usarse tres veces al día:",
@@ -797,6 +838,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "125",
     na: "1d6 (1d6)",
     tt: "E",
+    gridSize: 1,
     notas: [
       "Cambio de forma: Puede adoptar la forma de cualquier criatura parecida a un humano (de hasta 7’ de altura) observada. Luego procede a atacar a la persona imitada.",
       "Engaño: Intentará matar a un PJ, asumir su papel, y luego atacar al grupo por sorpresa (por ejemplo, durante una batalla).",
@@ -817,6 +859,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "2.300",
     na: "1d4 (1d4)",
     tt: "MG",
+    gridSize: 3,
     notas: [
       "Aliento: Línea de rayos de 100’ de largo.",
       "Idiomas y hechizos: 40%; 4 hechizos de nivel 1, 4 hechizos de nivel 2.",
@@ -846,6 +889,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "725",
     na: "1d4 (1d4)",
     tt: "MG",
+    gridSize: 2,
     notas: [
       "Aliento: Cono de frío de 80’ de largo.",
       "Idiomas y hechizos: 10%; 3 hechizos de nivel 1.",
@@ -865,6 +909,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "2.700",
     na: "1d4 (1d4)",
     tt: "MG",
+    gridSize: 4,
     notas: [
       "Aliento: Cono de fuego de 90’ de largo o nube de vapores de cloro.",
       "Idiomas y hechizos: 100%; 4 hechizos de nivel 1, 4 hechizos de nivel 2, 4 hechizos de nivel 3.",
@@ -885,6 +930,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "1.250",
     na: "1d4 (1d4)",
     tt: "MG",
+    gridSize: 2,
     notas: [
       "Aliento: Línea de ácido de 60’ de largo.",
       "Idiomas y hechizos: 20%; 4 hechizos de nivel 1.",
@@ -904,6 +950,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "1.750",
     na: "0 (1d4)",
     tt: "MG",
+    gridSize: 3,
     notas: [
       "Aliento: Escupitajo venenoso, 100’ de alcance, 20’ de diámetro. Tirada de salvación contra veneno o muere. El veneno es inofensivo tras 1 ronda.",
       "Idiomas y hechizos: 20%; 3 hechizos de nivel 1, 3 hechizos de nivel 2.",
@@ -924,6 +971,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "2.300",
     na: "1d4 (1d4)",
     tt: "MG",
+    gridSize: 3,
     notas: [
       "Aliento: Cono de fuego de 90’ de largo.",
       "Idiomas y hechizos: 50%; 3 hechizos de nivel 1, 3 hechizos de nivel 2, 3 hechizos de nivel 3.",
@@ -943,6 +991,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "1.750",
     na: "1d4 (1d4)",
     tt: "MG",
+    gridSize: 3,
     notas: [
       "Aliento: Nube de vapores de cloro.",
       "Idiomas y hechizos: 30%; 3 hechizos de nivel 1, 3 hechizos de nivel 2.",
@@ -962,6 +1011,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "25",
     na: "0 (1d6)",
     tt: "D",
+    gridSize: 1,
     notas: [
       "Ligado a un árbol: Cada dríade está conectada espiritualmente con su árbol. La dríade muere si el árbol muere o si se aleja más de 240’.",
       "Unirse al árbol: Puede desaparecer al unirse con su árbol.",
@@ -983,6 +1033,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "1.600",
     na: "1 (1)",
     tt: "",
+    gridSize: 2,
     notas: [
       "Inmune al daño normal: Solo puede ser dañado por ataques mágicos.",
       "Poderes mágicos: Cada uno puede usarse tres veces al día:",
@@ -1011,6 +1062,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "900",
     na: "0 (1d20)",
     tt: "Colmillos",
+    gridSize: 3,
     notas: [
       "Carga: Durante la primera ronda del combate, si no está cuerpo a cuerpo. Requiere un movimiento sin obstáculos de al menos 20 yardas. Los colmillos infligen el doble de daño.",
       "Arrollar: Con una probabilidad de éxito de 3 entre 4 cada ronda. +4 a impactar contra criaturas de tamaño humano o más pequeñas.",
@@ -1030,6 +1082,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "1.200",
     na: "1 (1)",
     tt: "",
+    gridSize: 2,
     notas: [
       "Tamaño: 4’ de alto, 16’ de ancho.",
       "Vinculado al agua: Debe permanecer a 60’ del agua en todo momento.",
@@ -1050,6 +1103,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "1.900",
     na: "1 (1)",
     tt: "",
+    gridSize: 3,
     notas: [
       "Tamaño: 6’ de alto, 24’ de ancho.",
       "Vinculado al agua: Debe permanecer a 60’ del agua en todo momento.",
@@ -1070,6 +1124,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "2.300",
     na: "1 (1)",
     tt: "",
+    gridSize: 3,
     notas: [
       "Tamaño: 8’ de alto, 32’ de ancho.",
       "Vinculado al agua: Debe permanecer a 60’ del agua en todo momento.",
@@ -1090,6 +1145,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "1.200",
     na: "1 (1)",
     tt: "",
+    gridSize: 1,
     notas: [
       "Tamaño: 16’ de alto, 4’ de ancho.",
       "Torbellino: Las criaturas de menos de 2 DG son expulsadas por los vientos (salvación contra muerte).",
@@ -1110,6 +1166,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "1.900",
     na: "1 (1)",
     tt: "",
+    gridSize: 2,
     notas: [
       "Tamaño: 24’ de alto, 6’ de ancho.",
       "Torbellino: Las criaturas de menos de 2 DG son expulsadas por los vientos (salvación contra muerte).",
@@ -1130,6 +1187,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "2.300",
     na: "1 (1)",
     tt: "",
+    gridSize: 2,
     notas: [
       "Tamaño: 32’ de alto, 8’ de ancho.",
       "Torbellino: Las criaturas de menos de 2 DG son expulsadas por los vientos (salvación contra muerte).",
@@ -1150,6 +1208,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "1.200",
     na: "1 (1)",
     tt: "",
+    gridSize: 1,
     notas: [
       "Tamaño: 8’ de alto, 8’ de ancho.",
       "Bloqueado por el agua: No puede cruzar un canal más amplio que su propio diámetro.",
@@ -1170,6 +1229,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "1.900",
     na: "1 (1)",
     tt: "",
+    gridSize: 2,
     notas: [
       "Tamaño: 12’ de alto, 12’ de ancho.",
       "Bloqueado por el agua: No puede cruzar un canal más amplio que su propio diámetro.",
@@ -1190,6 +1250,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "2.300",
     na: "1 (1)",
     tt: "",
+    gridSize: 2,
     notas: [
       "Tamaño: 16’ de alto, 16’ de ancho.",
       "Bloqueado por el agua: No puede cruzar un canal más amplio que su propio diámetro.",
@@ -1210,6 +1271,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "1.200",
     na: "1 (1)",
     tt: "",
+    gridSize: 1,
     notas: [
       "Tamaño: 8’ de alto.",
       "Bloqueado por el agua: No puede cruzar un canal más amplio que su propia altura.",
@@ -1230,6 +1292,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "1.900",
     na: "1 (1)",
     tt: "",
+    gridSize: 2,
     notas: [
       "Tamaño: 12’ de alto.",
       "Bloqueado por el agua: No puede cruzar un canal más amplio que su propia altura.",
@@ -1250,6 +1313,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "2.300",
     na: "1 (1)",
     tt: "",
+    gridSize: 2,
     notas: [
       "Tamaño: 16’ de alto.",
       "Bloqueado por el agua: No puede cruzar un canal más amplio que su propia altura.",
@@ -1270,6 +1334,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "19",
     na: "1d4 (2d12)",
     tt: "E",
+    gridSize: 1,
     notas: [
       "Hechizos: Cada individuo conoce un hechizo arcano al azar de nivel 1.",
       "Líder: Los grupos de 5+ elfos están liderados por un elfo de nivel 1d6+1. El líder puede portar objetos mágicos: Probabilidad del 5% por nivel para cada tabla de objetos mágicos."
@@ -1288,6 +1353,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "10",
     na: "1d6 (5d8)",
     tt: "G",
+    gridSize: 1,
     notas: [
       "Líder: Por cada 20 enanos hay un líder de nivel 1d6+2. El líder puede portar objetos mágicos: Probabilidad del 5% por nivel para cada tabla de objetos mágicos (excepto pergaminos y bastones, varas y varitas).",
       "Odio hacia los goblins: Atacarán a cualquier goblin cercano."
@@ -1306,6 +1372,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "20/35/75",
     na: "1 (1d3)",
     tt: "",
+    gridSize: 2,
     notas: [
       "Tipo y movimiento: Un enjambre puede estar compuesto por insectos terrestres (arañas, hormigas, ciempiés, etc.) o voladores (abejas, avispas, etc.). Algunos enjambres poseen ambos tipos de movimiento (como los escarabajos o las langostas).",
       "Tamaño: Normalmente un área de 10’ × 30’.",
@@ -1330,6 +1397,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "15",
     na: "1d8 (2d6)",
     tt: "",
+    gridSize: 1,
     notas: [
       "Bultos brillantes: Tres glándulas brillantes (dos sobre los ojos y otra en el abdomen) emiten luz en un radio de 10’. Si se extirpan, siguen brillando durante 1d6 días."
     ]
@@ -1347,6 +1415,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "25",
     na: "1d8 (2d6)",
     tt: "",
+    gridSize: 1,
     notas: [
       "Chorro de aceite: Lo usa al ser atacado. Apunta a un oponente a 5’. Su impacto causa un dolor abrasador: -2 a tiradas de ataque durante 24 horas. Curar heridas leves puede sanar esta herida en vez de restaurar puntos de golpe."
     ]
@@ -1364,6 +1433,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "50",
     na: "1d6 (2d4)",
     tt: "U",
+    gridSize: 1,
     notas: []
   },
   {
@@ -1379,6 +1449,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "125",
     na: "1d6 (1d6)",
     tt: "V",
+    gridSize: 2,
     notas: [
       "Agresivo: Atacan a cualquier criatura cercana.",
       "Veneno: Causa la muerte (salvación contra veneno).",
@@ -1398,6 +1469,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "175",
     na: "1d4 (1d6)",
     tt: "E",
+    gridSize: 1,
     notas: [
       "No muerto: No emite ningún ruido hasta que ataca. Inmune a efectos que afectan a criaturas vivas (como el veneno). Inmune a hechizos que afecten la mente o que permitan leer la mente (como encantar, dormir o retener).",
       "Inmune a armas normales: Solo las armas de plata y mágicas pueden dañarle.",
@@ -1418,6 +1490,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "10",
     na: "3d4 (3d10)",
     tt: "",
+    gridSize: 1,
     notas: [
       "No muerto: No emite ningún ruido hasta que ataca. Inmune a efectos que afectan a criaturas vivas (como el veneno). Inmune a hechizos que afecten la mente o que permitan leer la mente (como encantar, dormir o retener)."
     ]
@@ -1435,6 +1508,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "75",
     na: "1d4 (1d4)",
     tt: "",
+    gridSize: 1,
     notas: [
       "Inmunidad: El hechizo dormir no le afecta.",
       "Orígenes mágicos: Creadas por poderosos magos.",
@@ -1455,6 +1529,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "425",
     na: "1d3 (1d3)",
     tt: "",
+    gridSize: 1,
     notas: [
       "Inmunidad: El hechizo dormir no le afecta.",
       "Orígenes mágicos: Creadas por poderosos magos."
@@ -1473,6 +1548,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "35",
     na: "1d6 (1d6)",
     tt: "",
+    gridSize: 1,
     notas: [
       "Inmunidad: El hechizo dormir no le afecta.",
       "Orígenes mágicos: Creadas por poderosos magos.",
@@ -1492,6 +1568,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "1.100",
     na: "0 (1d4)",
     tt: "",
+    gridSize: 3,
     notas: [
       "Arrollar: Con una probabilidad de éxito de 3 entre 4 cada ronda. +4 a impactar contra criaturas de tamaño humano o más pequeñas."
     ]
@@ -1509,6 +1586,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "13",
     na: "1d10 (3d12)",
     tt: "L",
+    gridSize: 1,
     notas: [
       "Ataque en picado: Su primer ataque tiene +2 a impactar.",
       "Chupar sangre: Si su ataque tiene éxito, se adhiere a su víctima y comienza a drenar su sangre: 1d3 puntos de daño automáticos por ronda.",
@@ -1528,6 +1606,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "10",
     na: "0 (1d6+1 × 10)",
     tt: "A",
+    gridSize: 1,
     notas: [
       "Montados: En caballos de guerra.",
       "Equipo: El 50% del grupo tiene: armadura de cuero, escudo, alabarda; el 25%: armadura de cuero, escudo, arco corto, espada; el 25%: cota de malla, escudo, alabarda.",
@@ -1550,6 +1629,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "725",
     na: "1d4 (1d8)",
     tt: "E",
+    gridSize: 1,
     notas: [
       "No muerto: No emite ningún ruido hasta que ataca. Inmune a efectos que afectan a criaturas vivas (como el veneno). Inmune a hechizos que afecten la mente o que permitan leer la mente (como encantamiento, dormir o retener).",
       "Inmune a daño normal: Solo los ataques mágicos pueden dañarle.",
@@ -1569,6 +1649,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "75",
     na: "1d6 (2d4)",
     tt: "C",
+    gridSize: 1,
     notas: [
       "Camuflarse con la piedra: Pueden confundirse con estatuas inanimadas.",
       "Guardianes: Casi siempre atacan cuando se les acerca.",
@@ -1589,6 +1670,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "1.100",
     na: "1d2 (1d3)",
     tt: "E + 5.000 mo",
+    gridSize: 2,
     notas: [
       "Lanzamiento de roca: Hasta 200’.",
       "Inmune al fuego: El fuego no le hace daño alguno.",
@@ -1609,6 +1691,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "900",
     na: "1d2 (1d3)",
     tt: "E + 5.000 mo",
+    gridSize: 2,
     notas: [
       "Lanzamiento de roca: Hasta 200’.",
       "Inmune al frío: El frío no le hace daño alguno.",
@@ -1629,6 +1712,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "650",
     na: "1d4 (2d4)",
     tt: "E + 5.000 mo",
+    gridSize: 2,
     notas: [
       "Armas: Garrotes y lanzas gigantes."
     ]
@@ -1646,6 +1730,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "1.100",
     na: "1d2 (1d3)",
     tt: "E + 5.000 mo",
+    gridSize: 3,
     notas: [
       "Vista y olfato agudos: Solo son sorprendidos con un resultado de 1.",
       "Lanzamiento de roca: Hasta 200’.",
@@ -1667,6 +1752,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "900",
     na: "1d2 (1d6)",
     tt: "E + 5.000 mo",
+    gridSize: 2,
     notas: [
       "Armas: Garrotes de piedra hechos con enormes estalactitas.",
       "Lanzamiento de roca: Hasta 300’.",
@@ -1686,6 +1772,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "1.350",
     na: "1 (1d3)",
     tt: "E + 5.000 mo",
+    gridSize: 3,
     notas: [
       "Invocar tormenta: Necesita 1 turno.",
       "Relámpagos: Durante una tormenta, pueden lanzar rayos cada 5 rondas: 60’ de largo y 5’ de ancho; inflige daño igual a los puntos de golpe actuales del gigante (tirada de salvación contra hechizos para reducir el daño a la mitad); rebota en cualquier superficie dura a su paso.",
@@ -1711,6 +1798,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "20 (líder: 35)",
     na: "1d6 (3d6)",
     tt: "D",
+    gridSize: 1,
     notas: [
       "Líder: Los grupos de 20+ gnolls están liderados por un gnoll de 3DG (16PG)."
     ]
@@ -1728,6 +1816,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "10 (líder: 20, guardia: 35, cacique: 75)",
     na: "1d8 (5d8)",
     tt: "C",
+    gridSize: 1,
     notas: [
       "Armas: Suelen usar martillos de guerra y ballestas.",
       "Infravisión: 90’.",
@@ -1750,6 +1839,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "5 (guardia: 20, rey: 35)",
     na: "2d4 (6d10)",
     tt: "R (C)",
+    gridSize: 1,
     notas: [
       "Infravisión: 90’.",
       "Odian el sol: -1 a impactar a plena luz del día.",
@@ -1772,6 +1862,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "2.300",
     na: "1 (1)",
     tt: "",
+    gridSize: 2,
     notas: [
       "Inmune a daño normal: Solo puede ser dañado por ataques mágicos.",
       "Inmunidad: Inmunes al gas; no se ve afectado por los hechizos encantar, retener y dormir.",
@@ -1792,6 +1883,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "4.300",
     na: "1 (1)",
     tt: "",
+    gridSize: 3,
     notas: [
       "Inmune a daño normal: Solo puede ser dañado por ataques mágicos.",
       "Inmunidad: Inmunes al gas; no se ve afectado por los hechizos encantar, retener y dormir.",
@@ -1812,6 +1904,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "650",
     na: "1 (1)",
     tt: "",
+    gridSize: 1,
     notas: [
       "Inmune a daño normal: Solo puede ser dañado por ataques mágicos.",
       "Inmunidad: Inmunes al gas; no se ve afectado por los hechizos encantar, retener y dormir.",
@@ -1833,6 +1926,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "25",
     na: "1 (1)",
     tt: "",
+    gridSize: 1,
     notas: [
       "Inmune a daño normal: Solo puede ser dañado por ataques mágicos.",
       "Inmunidad: Inmunes al gas; no se ve afectado por los hechizos encantar, retener y dormir.",
@@ -1853,6 +1947,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "1.200",
     na: "1d2 (1d4)",
     tt: "E",
+    gridSize: 2,
     notas: [
       "Carga: Cuando no está cuerpo a cuerpo. Requiere un movimiento sin obstáculos de al menos 20 yardas. Sus cuernos infligen el doble de daño.",
       "Aliento petrificante: Nube de 60’ de largo y 10’ de ancho. Todos los afectados dentro de la nube se convierten en piedra (tirada de salvación contra petrificación para evitarlo). Es inmune a su propio aliento."
@@ -1871,6 +1966,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "20",
     na: "2d6 (5d6)",
     tt: "U",
+    gridSize: 1,
     notas: [
       "Armas: Usan huesos o ramas como garrotes. No usan otras herramientas.",
       "Persecución: Siempre persiguen a una presa que huye.",
@@ -1891,6 +1987,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "175",
     na: "1d4 (1d8)",
     tt: "U",
+    gridSize: 1,
     notas: [
       "Persecución: Siempre persiguen a una presa que huye."
     ]
@@ -1908,6 +2005,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "75",
     na: "1d2 (1d6)",
     tt: "U",
+    gridSize: 1,
     notas: [
       "Persecución: Siempre persiguen a una presa que huye."
     ]
@@ -1925,6 +2023,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "50",
     na: "1d4 (1d4)",
     tt: "U",
+    gridSize: 1,
     notas: [
       "Persecución: Siempre persiguen a una presa que huye."
     ]
@@ -1942,6 +2041,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "275",
     na: "1 (1d3)",
     tt: "U",
+    gridSize: 1,
     notas: [
       "Persecución: Siempre persiguen a una presa que huye.",
       "Sorpresa: En bosques con 1-4 gracias a su camuflaje."
@@ -1960,6 +2060,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "650",
     na: "1d4 (1d4)",
     tt: "V",
+    gridSize: 2,
     notas: [
       "Persecución: Siempre persiguen a una presa que huye."
     ]
@@ -1977,6 +2078,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "450",
     na: "0 (2d8)",
     tt: "E",
+    gridSize: 2,
     notas: [
       "Ataca a los caballos: Hasta a 120’ a menos que pase un chequeo de moral.",
       "Defiende su nido: Ataca si se acerca alguien.",
@@ -1996,6 +2098,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "850",
     na: "1d2 (1d6)",
     tt: "E",
+    gridSize: 3,
     notas: [
       "Veneno: Causa la muerte (tirada de salvación contra veneno)."
     ]
@@ -2013,6 +2116,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "75",
     na: "1d3 (1d3)",
     tt: "B",
+    gridSize: 1,
     notas: [
       "Parálisis: Un golpe de un tentáculo causa parálisis durante 2d4 turnos (tirada de salvación contra parálisis). El carroñero intentará devorar a cualquier víctima paralizada.",
       "Reptar: Puede moverse por muros y techos."
@@ -2031,6 +2135,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "2.300",
     na: "1d2 (1d4)",
     tt: "D",
+    gridSize: 4,
     notas: [
       "Engullir: Con una tirada de ataque con mordisco de 20, o si se supera por o 4 más que el resultado necesario para golpear al objetivo, el gusano se traga una criatura de tamaño humano (o más pequeña). Dentro del vientre del gusano: sufre 3d6 de daño por ronda (hasta que el gusano muere); puede atacar con una daga con -4 a impactar; cuerpo digerido en 6 turnos tras su muerte.",
       "Veneno: Causa la muerte (tirada de salvación contra veneno).",
@@ -2050,6 +2155,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "6",
     na: "3d6 (5d8)",
     tt: "S",
+    gridSize: 1,
     notas: [
       "Maldición: Cinco hadas pueden unirse para lanzar una maldición (sin tirada de ataque; tirada de salvación contra hechizos). El efecto es determinado por el Árbitro, pero siempre tendrá algún toque cómico (la víctima se tropieza, su nariz crece, etc.).",
       "Bromistas: Incluso si las atacan, las hadas no tienen interés en matar, solo en hacer bromas."
@@ -2068,6 +2174,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "5",
     na: "0 (1d6)",
     tt: "",
+    gridSize: 1,
     notas: [
       "Caída en picado: Pueden caer en picado sobre víctimas visibles desde arriba. Si la víctima es sorprendida, el ataque del halcón inflige el doble de daño. Con una tirada de ataque de 18 o más, el halcón puede llevarse a su víctima (si es del tamaño apropiado).",
       "Adiestrable: Pueden entrenarse como guardianes o animales de caza."
@@ -2086,6 +2193,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "50",
     na: "0 (1d3)",
     tt: "",
+    gridSize: 1,
     notas: [
       "Caída en picado: Pueden caer en picado sobre víctimas visibles desde arriba. Si la víctima es sorprendida, el ataque del halcón inflige el doble de daño. Con una tirada de ataque de 18 o más, el halcón puede llevarse a su víctima (si es del tamaño apropiado).",
       "Adiestrable: Pueden entrenarse como guardianes o animales de caza.",
@@ -2105,6 +2213,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "50",
     na: "1d6 (2d4)",
     tt: "C",
+    gridSize: 1,
     notas: [
       "Embrujo: Cualquiera que oiga el canto de una harpía debe hacer una tirada de salvación contra hechizos o cae bajo su hechizo: se mueve hacia las harpías (forcejeando contra quienes intentan impedirlo); defiende a las harpías; obedece cualquiera de sus órdenes (si las entiende); no puede lanzar hechizos o usar objetos mágicos; no puede dañar a las harpías. Si tiene éxito en la tirada no se ve afectado durante el resto del encuentro. Matar a las harpías rompe el embrujo.",
       "Resistencia mágica: +2 a todas las salvaciones."
@@ -2123,6 +2232,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "175/275/450/650/900/900/1.100/1.100",
     na: "1 (1)",
     tt: "B",
+    gridSize: 3,
     notas: [
       "Cabezas: 1D8+4 cabezas; 1 DG por cabeza.",
       "Incapacitar las cabezas: Una cabeza es incapacitada (no puede atacar) por cada 8 puntos de daño recibidos.",
@@ -2142,6 +2252,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "50",
     na: "0 (2d8)",
     tt: "",
+    gridSize: 2,
     notas: [
       "Odia a los pegasos: Normalmente los atacan.",
       "Montura: Pueden llevar a un jinete de tamaño humano.",
@@ -2161,6 +2272,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "15 (guardia: 75, rey: 175)",
     na: "1d6 (4d6)",
     tt: "D",
+    gridSize: 1,
     notas: [
       "Rey y guardias hobgoblin: Un rey de 5DG (22 PG) y 1d4 guardias de 4DG (3d6 PG) viven en cada guarida hobgoblin. El rey tiene +2 al daño. Puede haber un throghrin entre los guardias del rey."
     ]
@@ -2178,6 +2290,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "25",
     na: "2d4 (6d6)",
     tt: "D",
+    gridSize: 1,
     notas: [
       "Armas: Suelen usar lanzas o grandes garrotes.",
       "Devoradores de hombres: Secuestran a humanos y semihumanos para devorarlos."
@@ -2196,6 +2309,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "125",
     na: "2d4 (4d6)",
     tt: "U (ver descripción)",
+    gridSize: 1,
     notas: [
       "Rapaces: Cuando tienen hambre consumen todo a su paso.",
       "Moral: Una vez llegan al cuerpo a cuerpo atacan implacablemente (Moral 12). Perseguirán a su presa incluso a través de las llamas.",
@@ -2215,6 +2329,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "5",
     na: "1d4 (1d20)",
     tt: "U",
+    gridSize: 1,
     notas: [
       "Obtener PX: Deben elegir una clase en cuanto obtienen PX en una aventura."
     ]
@@ -2232,6 +2347,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "15",
     na: "1d8 (1d12)",
     tt: "",
+    gridSize: 1,
     notas: [
       "Volátil: Temperamento impredecible; puede atacar a su entrenador u otras personas."
     ]
@@ -2249,6 +2365,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "35",
     na: "1d6 (1d6)",
     tt: "",
+    gridSize: 1,
     notas: []
   },
   {
@@ -2264,6 +2381,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "300",
     na: "1 (0)",
     tt: "",
+    gridSize: 2,
     notas: [
       "Inmunidad: Solo los ataques basados en frío y fuego pueden dañarle.",
       "División: Los rayos o los ataques con armas hacen que la jalea se divida en 1d4+1 pequeñas jaleas de 2DG que hacen la mitad de daño.",
@@ -2284,6 +2402,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "5 (guardia: 15, cacique: 20)",
     na: "4d4 (6d10)",
     tt: "P (J)",
+    gridSize: 1,
     notas: [
       "Emboscada: Preparan ataques sorpresa.",
       "Infravisión: 90’.",
@@ -2305,6 +2424,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "300",
     na: "1d3 (1d6)",
     tt: "U",
+    gridSize: 2,
     notas: [
       "Sorpresa: Con 1-5 gracias a su camuflaje.",
       "Lengua pegajosa: Puede atacar a objetivos a 5’. Si el ataque tiene éxito, la víctima es arrastrada hasta su boca y mordida (2d4 de daño).",
@@ -2324,6 +2444,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "125",
     na: "1d4 (1d8)",
     tt: "U",
+    gridSize: 2,
     notas: []
   },
   {
@@ -2339,6 +2460,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "50",
     na: "1d6 (1d10)",
     tt: "U",
+    gridSize: 1,
     notas: [
       "Reptar: Trepa por las paredes y muros para sorprender a sus víctimas."
     ]
@@ -2356,6 +2478,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "275",
     na: "1d2 (1d4)",
     tt: "V",
+    gridSize: 2,
     notas: [
       "Infravisión: 90’. Gracias a sus membranas oculares retráctiles."
     ]
@@ -2373,6 +2496,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "20",
     na: "2d10 (1d10)",
     tt: "",
+    gridSize: 1,
     notas: [
       "Camuflarse con la piedra: Puede ser pasada por alto o confundirse con una estatua debido a su coloración pétrea.",
       "Grito: Si es atacada o asustada, grita para avisar a otras. Esto puede atraer monstruos errantes (20% por ronda).",
@@ -2394,6 +2518,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "200",
     na: "1d4 (2d4)",
     tt: "C",
+    gridSize: 1,
     notas: [
       "Ira de batalla: En forma humana pueden entrar en una ira de batalla (+2 a impactar; luchan hasta la muerte). Esta ira a veces les hace atacar a sus aliados.",
       "Forma humana: Tienen características físicas que recuerdan a su forma animal.",
@@ -2420,6 +2545,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "125 (líder: 300)",
     na: "1d46 (2d6)",
     tt: "C",
+    gridSize: 1,
     notas: [
       "Líder: Los grupos de 5+ hombres-lobo están liderados por un hombre-lobo de 5DG (30 PG). El líder obtiene +2 a todas sus tiradas de daño.",
       "Forma humana: Tienen características físicas que recuerdan a su forma animal.",
@@ -2446,6 +2572,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "500",
     na: "1d4 (1d4)",
     tt: "C",
+    gridSize: 1,
     notas: [
       "Amigable: Puede ser amigable, si se le acercan pacíficamente.",
       "Abrazo de oso: Si una víctima es golpeada por ambas zarpas en la misma ronda, el hombre-oso la abraza y causa 2d8 puntos de daño automático.",
@@ -2473,6 +2600,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "1.600",
     na: "1d3 (1d4)",
     tt: "C",
+    gridSize: 1,
     notas: [
       "Cambio de forma: Solo por la noche.",
       "Emboscada: Prefieren atacar por sorpresa.",
@@ -2502,6 +2630,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "50",
     na: "1d8 (2d8)",
     tt: "C",
+    gridSize: 1,
     notas: [
       "Sorpresa: Emboscada con un resultado 1-4.",
       "Idiomas: Puede hablar común en ambas formas.",
@@ -2529,6 +2658,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "300",
     na: "1d4 (1d4)",
     tt: "C",
+    gridSize: 1,
     notas: [
       "Sorpresa: Con 1-4 gracias al sigilo.",
       "Forma humana: Tienen características físicas que recuerdan a su forma animal.",
@@ -2555,6 +2685,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "125",
     na: "1d4 (2d4)",
     tt: "",
+    gridSize: 1,
     notas: [
       "Domesticar: A discreción del Árbitro, los cachorros capturados pueden ser entrenados como perros. Los huargos son feroces y extremadamente difíciles de domesticar.",
       "Montura: A veces son entrenados como monturas por los goblin."
@@ -2573,6 +2704,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "25",
     na: "2d6 (3d6)",
     tt: "",
+    gridSize: 1,
     notas: [
       "Domesticar: A discreción del Árbitro, los cachorros capturados pueden ser entrenados como perros. Los lobos son muy difíciles de domesticar.",
       "Poder de la manada: Los grupos de 4 o más lobos tienen moral 8. Esta bonificación a la moral se pierde si la manada se ve reducida a menos del 50% de su tamaño original."
@@ -2591,6 +2723,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "25",
     na: "1 (0)",
     tt: "",
+    gridSize: 1,
     notas: [
       "Sorpresa: Sorprende a los personajes cayendo sobre ellos desde el techo.",
       "Ácido: Al entrar en contacto con su víctima, se pega y rezuma ácido. El ácido destruye la madera o el metal (incluso la armadura) en 6 rondas, pero no afecta a la piedra.",
@@ -2612,6 +2745,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "350",
     na: "1d2 (1d4)",
     tt: "D",
+    gridSize: 2,
     notas: [
       "Cola con púas: 180’ de alcance. 24 púas en total. Se regeneran 2 cada día.",
       "Rastreo y emboscada: Sigue a los humanos y les ataca con su cola cuando se paran a descansar."
@@ -2630,6 +2764,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "1.350",
     na: "0 (2d8)",
     tt: "Colmillos",
+    gridSize: 3,
     notas: [
       "Carga: Durante la primera ronda del combate, si no está cuerpo a cuerpo. Requiere un movimiento sin obstáculos de al menos 20 yardas. Los colmillos infligen el doble de daño.",
       "Arrollar: Con una probabilidad de éxito de 3 entre 4 cada ronda. +4 a impactar contra criaturas de tamaño humano o más pequeñas.",
@@ -2649,6 +2784,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "5 (guardia: 20)",
     na: "3d6 (5d8)",
     tt: "V (B)",
+    gridSize: 1,
     notas: [
       "Líder y milicia: Cada aldea está liderada por un mediano de nivel 1d6+1. También está defendida por 5d4 guardias de 2DG.",
       "Botín: Solo tienen TT B cuando se encuentran en tierras salvajes."
@@ -2667,6 +2803,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "175",
     na: "1d3 (1d4)",
     tt: "F",
+    gridSize: 1,
     notas: [
       "Disfraz: Usa capas con capucha para atraer a las víctimas antes de revelar su verdadera forma.",
       "Petrificación: Cualquiera que mire a una medusa a la cara se convierte en piedra (tirada de salvación contra petrificación para evitarlo).",
@@ -2689,6 +2826,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "10",
     na: "0 (1d2)",
     tt: "A",
+    gridSize: 1,
     notas: [
       "Armas: Espada y daga.",
       "Montados: A lomos de caballo, camello, o mula (según el terreno).",
@@ -2713,6 +2851,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "275",
     na: "1d6 (1d8)",
     tt: "C",
+    gridSize: 1,
     notas: [
       "Armas: Suelen usar hachas, garrotes o lanzas.",
       "Agresiva: Atacan a cualquier criatura del mismo tamaño o menor en cuanto las ven. Persigue a sus víctimas hasta que las pierde de vista."
@@ -2731,6 +2870,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "25",
     na: "1d8 (1d4)",
     tt: "",
+    gridSize: 1,
     notas: [
       "Área: Cada área de 10 pies cuadrados cubierta por moho amarillo se considera una criatura individual (un área de 10’ × 10’ se considerarían 10 mohos amarillos).",
       "Inmunidad: Inmune a todos los ataques excepto el fuego (una antorcha inflige 1d4 puntos de daño).",
@@ -2752,6 +2892,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "400",
     na: "1d4 (1d12)",
     tt: "D",
+    gridSize: 1,
     notas: [
       "Terror paralizante: Cualquiera que vea una momia debe realizar una tirada de salvación contra parálisis o se encontrará paralizado del terror. La parálisis se rompe si la momia ataca o se pierde de vista.",
       "Enfermedad: Cualquiera que sea golpeado por la momia contrae una enfermedad de putrefacción. La sanación mágica no es efectiva y la sanación natural es diez veces más lenta. La enfermedad solo podrá ser eliminada con magia.",
@@ -2772,6 +2913,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "175",
     na: "1d4 (1d4)",
     tt: "",
+    gridSize: 1,
     notas: [
       "Oxidar: Cualquier metal que roce un monstruo corrosivo (como las armas que lo golpean o la armadura impactada por una antena) se oxida instantáneamente. Los objetos mágicos tienen un 10% por cada «+» de resistir a la oxidación, pero cada vez que se ven afectados, pierden un «+».",
       "Inmune a daño normal: Solo los ataques mágicos pueden dañarle.",
@@ -2791,6 +2933,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "20",
     na: "1d6 (2d6)",
     tt: "U",
+    gridSize: 1,
     notas: [
       "Sorpresa: Cazadores pacientes. Ataque sorpresa con 1-4 mientras esperan en las sombras a su presa.",
       "Inmunidad al veneno: No les afecta el veneno de las abejas asesinas.",
@@ -2810,6 +2953,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "20",
     na: "1d8 (2d6)",
     tt: "",
+    gridSize: 1,
     notas: [
       "Tenaz: Puede usarse bajo tierra si el Árbitro lo permite.",
       "Defensiva: Puede atacar si se siente amenazada, pero no puede ser entrenada para atacar cuando se le ordene.",
@@ -2829,6 +2973,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "20",
     na: "1d10 (1d10)",
     tt: "",
+    gridSize: 1,
     notas: [
       "Ecolocalización: No se ve afectado por efectos que impidan, modifiquen o dependan de la vista. Cegados por silencio mágico."
     ]
@@ -2846,6 +2991,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "20",
     na: "1d10 (1d10)",
     tt: "",
+    gridSize: 1,
     notas: [
       "Ecolocalización: No se ve afectado por efectos que impidan, modifiquen o dependan de la vista. Cegados por silencio mágico.",
       "Inconsciencia: Durante 1d10 rondas (tirada de salvación contra parálisis).",
@@ -2865,6 +3011,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "5",
     na: "1d100 (1d100)",
     tt: "",
+    gridSize: 1,
     notas: [
       "Ecolocalización: No se ve afectado por efectos que impidan, modifiquen o dependan de la vista. Cegados por silencio mágico.",
       "Enjambre: 10 murciélagos pueden volar alrededor de la cabeza de su objetivo, causándole confusión: -2 a tiradas de ataque y salvaciones; no puede lanzar hechizos.",
@@ -2889,6 +3036,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "10",
     na: "1d4 (1d8)",
     tt: "",
+    gridSize: 1,
     notas: [
       "Iniciativa: Siempre gana la iniciativa en la ronda de su primer ataque. +1 a la iniciativa en la ronda de su segundo ataque.",
       "Feroz: Se lanza a la cabeza de su objetivo. Los objetivos con 3 DG o menos deben hacer una tirada de salvación contra muerte o huir.",
@@ -2910,6 +3058,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "20",
     na: "1d10 (1d4 × 10)",
     tt: "C",
+    gridSize: 1,
     notas: [
       "Armas: Hachas o martillos de piedra, garrotes o lanzas.",
       "Líderes: Dos líderes (un hombre y una mujer) de 6DG viven en cada guarida neandertal. Miden 10’ de altura y pertenecen a una raza relacionada pero distinta.",
@@ -2930,6 +3079,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "25",
     na: "1d6 (2d8)",
     tt: "B",
+    gridSize: 1,
     notas: [
       "Parálisis: Durante 2d4 rondas (tirada de salvación contra parálisis). Los elfos y las criaturas más grande que un ogro no se ven afectados. Tras paralizar a su objetivo, el necrófago atacará a otro.",
       "No muerto: No emite ningún ruido hasta que ataca. Inmune a efectos que afectan a criaturas vivas (como el veneno). Inmune a hechizos que afecten la mente o que permitan leer la mente (como encantar, dormir o retener)."
@@ -2948,6 +3098,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "10",
     na: "0 (2d20)",
     tt: "B",
+    gridSize: 1,
     notas: [
       "Tímida: Intenta embrujar a los intrusos para evitar el combate.",
       "Armas: Dagas y pequeños tridentes (cuentan como lanzas).",
@@ -2969,6 +3120,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "35",
     na: "2d6 (2d6)",
     tt: "V × 3",
+    gridSize: 1,
     notas: [
       "Clase: Suelen tratarse como si fueran guerreros de nivel 3, pero pueden ser de cualquier clase y nivel.",
       "Escudero y sirvientes: Siempre acompañado por un guerrero de nivel 2 (escudero) y hasta 10 guerreros de nivel 1 (sirvientes)."
@@ -2987,6 +3139,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "10",
     na: "0 (1d4 × 10)",
     tt: "A",
+    gridSize: 1,
     notas: [
       "Montados: A lomos de caballos de montar o camellos (en el desierto).",
       "Armas (desierto): Un 50% tiene: armadura de cuero, escudo, alabarda; un 30%: cota de malla, escudo, alabarda; un 20%: armadura de cuero, arco corto.",
@@ -3011,6 +3164,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "125",
     na: "1d6 (2d6)",
     tt: "C + 1.000 mo",
+    gridSize: 1,
     notas: [
       "Saco: Cuando están fuera de su guarida llevan un saco con 1d6 × 100 mo.",
       "Odio hacia los neandertales: Atacarán a cualquier neandertal que vean."
@@ -3029,6 +3183,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "10 (líder: 10, cacique: 75)",
     na: "2d4 (1d6 × 10)",
     tt: "D",
+    gridSize: 1,
     notas: [
       "Odian el sol: -1 a impactar a plena luz del día.",
       "Armas: Suelen usar hachas, garrotes, lanzas o espada. Solo los líderes pueden usar armas mecánicas como ballestas y catapultas.",
@@ -3053,6 +3208,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "50",
     na: "2d4 (5d4)",
     tt: "B",
+    gridSize: 1,
     notas: [
       "Sorpresa: Con 1-3 gracias al sigilo."
     ]
@@ -3070,6 +3226,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "450",
     na: "1d2 (1d2)",
     tt: "V",
+    gridSize: 2,
     notas: [
       "Abrazo de oso: Si una víctima es golpeada por ambas zarpas en la misma ronda, el oso la abraza y causa 2d8 puntos de daño automático.",
       "Olfato: Vista muy pobre, pero agudo sentido del olfato. Cuando tiene hambre, sigue el rastro de sangre por su olor."
@@ -3088,6 +3245,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "75",
     na: "1d4 (1d4)",
     tt: "U",
+    gridSize: 1,
     notas: [
       "Abrazo de oso: Si una víctima es golpeada por ambas zarpas en la misma ronda, el oso la abraza y causa 2d8 puntos de daño automático.",
       "Defensivo: Los adultos protegen a sus crías con sus vidas, pero por lo demás solo atacarán si están acorralados.",
@@ -3107,6 +3265,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "275",
     na: "1 (1d2)",
     tt: "U",
+    gridSize: 2,
     notas: [
       "Abrazo de oso: Si una víctima es golpeada por ambas zarpas en la misma ronda, el oso la abraza y causa 2d8 puntos de daño automático.",
       "Nadar: Excelentes nadadores.",
@@ -3126,6 +3285,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "175",
     na: "1 (1d4)",
     tt: "U",
+    gridSize: 1,
     notas: [
       "Abrazo de oso: Si una víctima es golpeada por ambas zarpas en la misma ronda, el oso la abraza y causa 2d8 puntos de daño automático."
     ]
@@ -3143,6 +3303,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "175",
     na: "1d4 (1d4)",
     tt: "C",
+    gridSize: 1,
     notas: [
       "Abrazo de oso: Si una víctima es golpeada por ambas zarpas en la misma ronda, el oso lechuza la abraza y causa 2d8 puntos de daño automático."
     ]
@@ -3160,6 +3321,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "25",
     na: "0 (1d12)",
     tt: "",
+    gridSize: 1,
     notas: [
       "Odio hacia los hipogrifos: Enemigos naturales.",
       "Montura: Pueden llevar a un jinete de tamaño humano.",
@@ -3179,6 +3341,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "50/125/300/500/850",
     na: "2d4 (2d4)",
     tt: "C",
+    gridSize: 1,
     notas: [
       "Aliento de fuego: Probabilidad de 2 entre 6 cada ronda de usar su aliento de fuego. Solo un objetivo. Tirada de salvación contra aliento para reducir el daño a la mitad.",
       "Inmune al fuego: Inmune al fuego no mágico.",
@@ -3199,6 +3362,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "125",
     na: "1d6 (1d6)",
     tt: "C",
+    gridSize: 1,
     notas: [
       "Parpadeo: Durante el combate se teletransporta cerca de un enemigo y ataca, para luego reaparecer a 1d4 × 10’ de distancia. Si tienen la iniciativa, pueden teletransportarse sin que el oponente pueda contraatacar.",
       "Desaparecer: La manada puede huir desapareciendo por completo si están en grave peligro.",
@@ -3218,6 +3382,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "1.600",
     na: "0 (1)",
     tt: "",
+    gridSize: 3,
     notas: [
       "Engullir: Con una tirada de ataque de 18 o más. Dentro del vientre del pez, la víctima sufre 2d6 de daño por ronda (hasta que el pez muere); tirada de salvación contra muerte o queda paralizado; puede atacar con armas afiladas con -4 a impactar (el interior del vientre tiene CA 7 [12]); el cadáver es digerido en 6 turnos tras su muerte."
     ]
@@ -3235,6 +3400,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "20",
     na: "0 (2d4)",
     tt: "",
+    gridSize: 1,
     notas: [
       "Este pez solo ataca cuando ve una presa del tamaño de un mediano o más pequeño."
     ]
@@ -3252,6 +3418,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "400",
     na: "0 (2d4)",
     tt: "",
+    gridSize: 2,
     notas: [
       "Camuflaje: 70% de posibilidades de ser confundido con una roca o coral.",
       "Roca: Si se confunde con una roca y se coge, las 4 espinas impactan automáticamente.",
@@ -3271,6 +3438,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "50",
     na: "0 (2d4)",
     tt: "",
+    gridSize: 1,
     notas: [
       "Rodear a su presa: Un mismo objetivo puede ser atacado por hasta 8 pirañas gigantes.",
       "Moral: No chequea moral si hay sangre en el agua."
@@ -3289,6 +3457,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "650",
     na: "0 (1d2)",
     tt: "",
+    gridSize: 2,
     notas: []
   },
   {
@@ -3304,6 +3473,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "10",
     na: "0 (ver abajo)",
     tt: "A",
+    gridSize: 1,
     notas: [
       "Barcos y tripulación: Depende de dónde se encuentren. Ríos o lagos: 1d8 barcos fluviales (con 1d2 × 10 piratas cada uno); aguas costeras: 1d6 galeras pequeñas (con 1d3+1 × 10 piratas cada una); cualquiera: 1d4 drakkars (con 1d3+2 × 10 piratas cada uno); océano: 1d3 barcos de guerra pequeños (con 1d5+3 × 10 piratas cada uno).",
       "Equipo: El 50% portan: armadura de cuero, espada; el 35%: armadura de cuero, espada, ballesta; el 15%: cota de malla, espada.",
@@ -3328,6 +3498,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "13",
     na: "2d4 (1d4 × 10)",
     tt: "R + S",
+    gridSize: 1,
     notas: [
       "Invisible: Invisibles por naturaleza, pero pueden elegir revelarse a otros. Pueden permanecer invisibles al atacar: no pueden ser atacados durante la primera ronda; en las siguientes rondas, pueden ser atacados con -2 a impactar (localizables por pequeñas sombras y movimientos en el aire).",
       "Sorpresa: Siempre sorprenden si son invisibles.",
@@ -3347,6 +3518,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "175",
     na: "0 (1d4)",
     tt: "V",
+    gridSize: 2,
     notas: []
   },
   {
@@ -3362,6 +3534,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "10",
     na: "0 (2d4)",
     tt: "",
+    gridSize: 1,
     notas: []
   },
   {
@@ -3377,6 +3550,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "650",
     na: "0 (1d2)",
     tt: "",
+    gridSize: 3,
     notas: [
       "Estrangulamiento: Los tentáculos agarran y estrangulan si logran impactar. Cada tentáculo que estrangule hace 1d3 de daño automático por ronda, más -1 a los ataques.",
       "Cortar tentáculos: Requiere un ataque con un arma cortante que haga 6 o más puntos de daño.",
@@ -3396,6 +3570,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "2.300",
     na: "1d2 (1d4)",
     tt: "F",
+    gridSize: 2,
     notas: [
       "Patrón de ataque: Cabeza de dragón: 50% de probabilidades de ataque de aliento, de lo contrario muerde.",
       "Aliento: Cono de fuego: 10’ de ancho al final, 50’ de largo. Puede usarlo hasta tres veces al día."
@@ -3414,6 +3589,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "5",
     na: "5d10 (2d10)",
     tt: "L",
+    gridSize: 1,
     notas: [
       "Enfermedad: Su mordisco tiene una probabilidad de 1 entre 20 de infectar a su objetivo (tirada de salvación contra veneno). La enfermedad tiene una probabilidad de 1 entre 4 de ser mortal, causando la muerte en 1d6 días. De lo contrario, la víctima cae enferma y postrada en cama durante un mes.",
       "Miedo al fuego: Siempre huyen del fuego, a menos que su invocador las obligue a luchar.",
@@ -3435,6 +3611,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "5",
     na: "3d6 (3d10)",
     tt: "C",
+    gridSize: 1,
     notas: [
       "Enfermedad: Su mordisco tiene una probabilidad de 1 entre 20 de infectar a su objetivo (tirada de salvación contra veneno). La enfermedad tiene una probabilidad de 1 entre 4 de ser mortal, causando la muerte en 1d6 días. De lo contrario, la víctima cae enferma y postrada en cama durante un mes.",
       "Miedo al fuego: Siempre huyen del fuego, a menos que su invocador las obligue a luchar.",
@@ -3458,6 +3635,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "125",
     na: "1d4 (1d6)",
     tt: "U",
+    gridSize: 2,
     notas: [
       "Ventosas: Sus patas delanteras cuentan con unas ventosas para agarrar a su presa.",
       "Agarre: Cuando es impactada por una ventosa, la víctima queda atrapada y será mordida automáticamente en la siguiente ronda.",
@@ -3477,6 +3655,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "275",
     na: "0 (1d12)",
     tt: "",
+    gridSize: 2,
     notas: [
       "Carga: Si se les molesta o se ven amenazados, cargarán en una dirección aleatoria. Requiere un movimiento sin obstáculos de al menos 20 yardas. Hace un ataque con su cuerno a todos en su camino: inflige el doble de daño.",
       "Arrollar: Con una probabilidad de éxito de 3 entre 4 cada ronda. +4 a impactar contra criaturas de tamaño humano o más pequeñas."
@@ -3495,6 +3674,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "650",
     na: "0 (1d8)",
     tt: "",
+    gridSize: 2,
     notas: [
       "Carga: Si se les molesta o se ven amenazados, cargarán en una dirección aleatoria. Requiere un movimiento sin obstáculos de al menos 20 yardas. Hace un ataque con su cuerno a todos en su camino: inflige el doble de daño.",
       "Arrollar: Con una probabilidad de éxito de 3 entre 4 cada ronda. +4 a impactar contra criaturas de tamaño humano o más pequeñas."
@@ -3513,6 +3693,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "275",
     na: "0 (1d12)",
     tt: "I",
+    gridSize: 2,
     notas: [
       "Reacción a alineamiento: -1 a las tiradas de reacción contra personajes neutrales; -2 contra personajes caóticos.",
       "Caída en picado: Pueden caer en picado sobre víctimas visibles desde arriba. Si la víctima es sorprendida, el ataque del roc inflige el doble de daño. Con una tirada de ataque de 18 o más, el roc puede llevarse a su víctima (si es del tamaño apropiado).",
@@ -3533,6 +3714,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "1.100",
     na: "0 (1d8)",
     tt: "I",
+    gridSize: 3,
     notas: [
       "Reacción a alineamiento: -1 a las tiradas de reacción contra personajes neutrales; -2 contra personajes caóticos.",
       "Caída en picado: Pueden caer en picado sobre víctimas visibles desde arriba. Si la víctima es sorprendida, el ataque del roc inflige el doble de daño. Con una tirada de ataque de 18 o más, el roc puede llevarse a su víctima (si es del tamaño apropiado).",
@@ -3553,6 +3735,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "6.250",
     na: "0 (1)",
     tt: "I",
+    gridSize: 4,
     notas: [
       "Reacción a alineamiento: -1 a las tiradas de reacción contra personajes neutrales; -2 contra personajes caóticos.",
       "Caída en picado: Pueden caer en picado sobre víctimas visibles desde arriba. Si la víctima es sorprendida, el ataque del roc inflige el doble de daño. Con una tirada de ataque de 18 o más, el roc puede llevarse a su víctima (si es del tamaño apropiado).",
@@ -3573,6 +3756,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "1.200",
     na: "1d4+1 (2d4)",
     tt: "F",
+    gridSize: 1,
     notas: [
       "Aura de calor: Todas las criaturas a 20’ sufren 1d8 de daño por ronda.",
       "Inmune a daño normal: Solo los ataques mágicos pueden dañarle.",
@@ -3593,6 +3777,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "1.900",
     na: "1d3 (1d3)",
     tt: "E",
+    gridSize: 1,
     notas: [
       "Aura de frío: Todas las criaturas a 20’ sufren 1d8 de daño por ronda.",
       "Inmune a daño normal: Solo los ataques mágicos pueden dañarle.",
@@ -3613,6 +3798,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "275",
     na: "0 (1d4)",
     tt: "",
+    gridSize: 2,
     notas: [
       "Drenar sangre: Se adhiere a su víctima si logra impactarle, causando 1d6 de daño automático cada ronda.",
       "Quitar sanguijuela: La sanguijuela debe morir.",
@@ -3632,6 +3818,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "25",
     na: "1d4 (1d4)",
     tt: "",
+    gridSize: 1,
     notas: [
       "Sorpresa: Con un resultado de 1-3 en bosques o mazmorras oscuras, debido a su capacidad de cambiar de color para camuflarse.",
       "Lengua pegajosa: Hasta 15’ de alcance. Si impacta con éxito, la presa (hasta el tamaño de un enano) es arrastrada a su boca y mordida.",
@@ -3651,6 +3838,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "125",
     na: "1d4 (1d4)",
     tt: "U",
+    gridSize: 1,
     notas: [
       "Cascabel: Lo agita para advertir a las criaturas que no desea atacar.",
       "Veneno: Causa la muerte en 1d6 turnos (tirada de salvación contra veneno).",
@@ -3670,6 +3858,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "13",
     na: "1d6 (1d6)",
     tt: "",
+    gridSize: 1,
     notas: [
       "Escupitajo cegador: Alcance: 6’. Su impacto causa ceguera permanente (tirada de salvación contra veneno).",
       "Veneno: Causa la muerte en 1d10 turnos (tirada de salvación contra veneno)."
@@ -3688,6 +3877,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "300",
     na: "1d3 (1d3)",
     tt: "U",
+    gridSize: 2,
     notas: [
       "Estrangulamiento: Si su ataque de mordisco es exitoso, la pitón se envuelve alrededor de su víctima y comienza a estrangularla, infligiendo 2d4 puntos de daño automáticamente y en cada ronda."
     ]
@@ -3705,6 +3895,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "50",
     na: "1d8 (1d8)",
     tt: "",
+    gridSize: 1,
     notas: [
       "Mordedura de pinchazo: 50% de probabilidades de pasar desapercibida.",
       "Veneno: Actúa lentamente: los efectos se sienten tras 1d4+2 turnos. Tirada de salvación contra veneno o muere 1 turno después. El hechizo neutralizar veneno tiene un 25% de probabilidades de no funcionar llegados a este punto.",
@@ -3724,6 +3915,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "25",
     na: "1d8 (1d8)",
     tt: "",
+    gridSize: 1,
     notas: [
       "Infravisión: 60’. Los orificios en su cabeza le permiten sentir el calor.",
       "Iniciativa: Siempre gana la iniciativa gracias a sus sentidos agudos.",
@@ -3743,6 +3935,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "275",
     na: "0 (2d6)",
     tt: "",
+    gridSize: 3,
     notas: [
       "Arremetida: Puede salir hasta 20’ fuera del agua para usar su mordisco.",
       "Oprimir: Se enreda alrededor de un barco y lo aplasta."
@@ -3761,6 +3954,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "75",
     na: "1d6 (2d4)",
     tt: "",
+    gridSize: 1,
     notas: [
       "Territorial: Defiende su guarida mediante la intimidación e incluso violencia, pero solo si se ignora la intimidación."
     ]
@@ -3778,6 +3972,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "35",
     na: "1d8 (1d12)",
     tt: "F",
+    gridSize: 1,
     notas: [
       "Sorpresa: Con un resultado de 1-5.",
       "Drenar fuerza: Sus víctimas pierden 1 FUE por impacto. Se recupera tras 8 turnos. Si la FUE se ve reducida a 0, la víctima se convierte en una sombra.",
@@ -3798,6 +3993,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "25",
     na: "0 (1d3)",
     tt: "",
+    gridSize: 1,
     notas: [
       "Chorro irritante: Sobre el agua; máximo una vez por turno. Pulveriza a un objetivo; tirada de salvación contra veneno o queda aturdido durante 1 turno.",
       "Nube de tinta: Bajo el agua; una vez al día. Al escapar, emite una nube de tinta negra que confunde a sus atacantes.",
@@ -3818,6 +4014,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "75",
     na: "0 (1d6+1)",
     tt: "",
+    gridSize: 1,
     notas: [
       "Chorro irritante: Sobre el agua; máximo una vez por turno. Pulveriza a un objetivo; tirada de salvación contra veneno o queda aturdido durante 1 turno.",
       "Nube de tinta: Bajo el agua; una vez al día. Al escapar, emite una nube de tinta negra que confunde a sus atacantes.",
@@ -3838,6 +4035,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "15",
     na: "0 (1d4)",
     tt: "",
+    gridSize: 1,
     notas: [
       "Chorro irritante: Sobre el agua; máximo una vez por turno. Pulveriza a un objetivo; tirada de salvación contra veneno o queda aturdido durante 1 turno.",
       "Nube de tinta: Bajo el agua; una vez al día. Al escapar, emite una nube de tinta negra que confunde a sus atacantes.",
@@ -3858,6 +4056,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "65",
     na: "1d6 (1d10)",
     tt: "C",
+    gridSize: 1,
     notas: [
       "Parálisis: Un ataque con éxito causa parálisis durante 2d4 turnos (tirada de salvación contra parálisis). Los elfos y las criaturas más grandes que un ogro no se ven afectados. Tras paralizar a su objetivo, el throghrin atacará a otro.",
       "Regeneración: Mientras esté vivo, un throghrin herido recupera 1 punto de golpe al inicio de cada ronda."
@@ -3876,6 +4075,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "650",
     na: "0 (1d4)",
     tt: "",
+    gridSize: 2,
     notas: [
       "Sangre en el agua: Su olfato puede detectar sangre en el agua a 300’.",
       "Frenesí: Activado por el olor de la sangre: siempre ataca y no realiza chequeos de moral."
@@ -3894,6 +4094,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "75",
     na: "0 (2d6)",
     tt: "",
+    gridSize: 1,
     notas: [
       "Sangre en el agua: Su olfato puede detectar sangre en el agua a 300’.",
       "Frenesí: Activado por el olor de la sangre: siempre ataca y no realiza chequeos de moral.",
@@ -3913,6 +4114,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "20",
     na: "0 (3d6)",
     tt: "",
+    gridSize: 1,
     notas: [
       "Sangre en el agua: Su olfato puede detectar sangre en el agua a 300’.",
       "Frenesí: Activado por el olor de la sangre: siempre ataca y no realiza chequeos de moral.",
@@ -3932,6 +4134,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "1.100",
     na: "0 (1d6)",
     tt: "",
+    gridSize: 3,
     notas: [
       "Pastores pacíficos: No atacan si se les deja solos.",
       "Arrollar: Con una probabilidad de éxito de 3 entre 4 cada ronda. +4 a impactar contra criaturas de tamaño humano o más pequeñas."
@@ -3950,6 +4153,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "9.000",
     na: "0 (1)",
     tt: "MG",
+    gridSize: 4,
     notas: [
       "Aliento: Nube de vapor de 90’ de largo y 30’ de ancho. Puede usarlo hasta tres veces al día. Todos los que se ven afectados dentro del área del aliento sufren daño igual a los puntos de golpe actuales de la tortuga dragón; tirada de salvación contra aliento para reducir el daño a la mitad.",
       "Isla a la deriva: Cuando flota en la superficie puede llegar a confundirse con una pequeña isla.",
@@ -3970,6 +4174,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "650",
     na: "0 (1d8)",
     tt: "C",
+    gridSize: 2,
     notas: [
       "Desconfían del fuego: Y de aquellos que lo portan.",
       "Sorpresa: Con 1-3 se les confunde con árboles. El encuentro ocurre a 30 yardas o menos.",
@@ -3989,6 +4194,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "1.100",
     na: "0 (1d4)",
     tt: "",
+    gridSize: 3,
     notas: [
       "Agresivo: Atacan a cualquier criatura cercana.",
       "Carga: Durante la primera ronda del combate, si no está cuerpo a cuerpo. Requiere un movimiento sin obstáculos de al menos 20 yardas. Los cuernos infligen el doble de daño.",
@@ -4008,6 +4214,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "10 (líder: 20/75)",
     na: "0 (1d20)",
     tt: "A",
+    gridSize: 1,
     notas: [
       "Armas: Lanzas, tridentes o dagas.",
       "Líderes: Hay un líder de 2 DG por cada 10 tritones en un grupo. Hay un líder de 4 DG por cada 50 tritones en un grupo (TS: M10 V11 P12 A13 H14 (4)).",
@@ -4028,6 +4235,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "25",
     na: "1d8 (5d8)",
     tt: "A",
+    gridSize: 1,
     notas: [
       "Agresivos: Intentan matar a cualquier criatura que encuentren.",
       "Sorpresa: Con un resultado de 1-4 debido a su capacidad de cambiar de color para camuflarse. Acechan por paredes de roca a la espera de sus víctimas.",
@@ -4047,6 +4255,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "650",
     na: "1d8 (1d8)",
     tt: "D",
+    gridSize: 1,
     notas: [
       "Regeneración: 3 rondas después de haber sido dañado comienza a recuperar 3PG por ronda. Los miembros cercenados se vuelven a unir al cuerpo.",
       "Resucitar: Si muere (0 PG), su cuerpo se regenerará y volverá a luchar en 2d6 rondas.",
@@ -4067,6 +4276,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "50",
     na: "1d6 (1d8)",
     tt: "B",
+    gridSize: 1,
     notas: [
       "No muerto: No emite ningún ruido hasta que ataca. Inmune a efectos que afectan a criaturas vivas (como el veneno). Inmune a hechizos que afecten la mente o que permitan leer la mente (como encantar, dormir o retener).",
       "Inmune a armas normales: Solo las armas de plata o mágicas pueden dañarle.",
@@ -4086,6 +4296,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "2.000",
     na: "0 (1)",
     tt: "V × 3",
+    gridSize: 3,
     notas: [
       "Presas grandes: Suele atacar primero a la presa más grande."
     ]
@@ -4103,6 +4314,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "125",
     na: "1d6 (1d8)",
     tt: "",
+    gridSize: 1,
     notas: [
       "Empatía con las doncellas: Solo una doncella con un corazón puro puede comunicarse y montar a lomos de un unicornio.",
       "Teletransporte: Una vez al día, hasta 360’ (incluyendo al jinete)."
@@ -4121,6 +4333,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "1.250/1.750/2.300",
     na: "1d4 (1d6)",
     tt: "F",
+    gridSize: 1,
     notas: [
       "No muerto: No emite ningún ruido hasta que ataca. Inmune a efectos que afectan a criaturas vivas (como el veneno). Inmune a hechizos que afecten la mente o que permitan leer la mente (como encantar, dormir o retener).",
       "Inmune a daño normal: Solo los ataques mágicos pueden dañarle.",
@@ -4148,6 +4361,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "10/20/35",
     na: "2d4 (2d6)",
     tt: "V",
+    gridSize: 1,
     notas: [
       "Nivel y alineamiento: Un grupo puede ser del mismo nivel y alineamiento, o puede determinarse al azar para cada individuo."
     ]
@@ -4165,6 +4379,7 @@ export const BESTIARIO: BestiaryMonster[] = [
     px: "20",
     na: "2d4 (4d6)",
     tt: "",
+    gridSize: 1,
     notas: [
       "Guardianes: Atacan a cualquier criatura cercana.",
       "Iniciativa: Siempre pierden iniciativa (no hacen tirada).",
