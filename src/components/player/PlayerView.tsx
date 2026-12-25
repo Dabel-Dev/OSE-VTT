@@ -3,8 +3,11 @@ import { DramaticBanner, type DramaticBannerData } from '../common/DramaticBanne
 import {
   CLASS_INFO,
   OSE,
+  advanceLightResources,
   calculateCharacterAC,
   calculateCharacterEncumbrance,
+  consumeOilFlaskItem,
+  consumeTorchItem,
   createDefaultCharacter,
   deductItemFromEquipment,
   detectCharacterWeapons,
@@ -15,6 +18,7 @@ import {
   getEffectiveAbilities,
   getItemCountInInventory,
   getLanguagesDb,
+  getLightInventoryCounts,
   getNativeLanguages,
   getPassiveAccessoryBonuses,
   getScrollSpellInfo,
@@ -23,16 +27,22 @@ import {
   hasItemInInventory,
   isLanternItem,
   isMagicAccessory,
+  isMagicLightEffectName,
   isScrollItem,
   isTorchItem,
   parseCoinBundle,
-  parseSpellDuration,
   pickOptimalMeleeWeapon,
   pickOptimalMissileWeapon,
   rollDiceFormula,
+  sanitizeLightState,
   stripAccents,
   syncLanguagesOnRuleChange,
 } from '../../data/oseRules';
+import {
+  SPELL_EFFECT_PRESETS,
+  formatActiveEffectBadge,
+  resolveSpellActiveEffect,
+} from '../../data/spellEffects';
 import { hydratePregenCharacter } from '../../data/pregents';
 import {
   OSE_2026_CLASSES,
@@ -66,18 +76,37 @@ import type {
   SaveCode,
   SpellDefinition,
 } from '../../types/ose';
-import { BattlemapCanvas, type CroppedSnippetView } from '../battlemap/BattlemapCanvas';
+import { BattlemapCanvas, type AoePreviewOverlay, type CroppedSnippetView } from '../battlemap/BattlemapCanvas';
 import { HexD20Button } from '../common/HexD20Button';
 import { ThemeSettingsControls } from '../common/ThemeSettingsControls';
 import { CustomDialogModal, type CustomDialogConfig } from '../CustomDialogModal';
 import { DiceOverlay } from '../dice/DiceOverlay';
 import { getFootprintChebyshevFeet } from '../../utils/gridFootprint';
-import { getSaveCodeIndex, getSaveCodeLabel, getWisdomSaveMod } from '../../utils/aoeResolver';
+import {
+  classifySpellSaveAndAoe,
+  formatAoeMeasure,
+  getSaveCodeIndex,
+  getSaveCodeLabel,
+  getSpellTargetRequirement,
+  getWisdomSaveMod,
+} from '../../utils/aoeResolver';
 
 const PLAYER_STORAGE_KEY = 'ose_player_char_v2';
 const PLAYER_STORAGE_KEY_2026 = 'ose_player_char_2026_v1';
 const PLAYER_PEER_ID_KEY = 'ose_player_peer_id_v2';
 const PLAYER_SETTINGS_KEY = 'ose_player_settings_v2';
+
+export interface DmSheetInspectConfig {
+  peerId: string;
+  playerName: string;
+  initialChar: CharacterState;
+  allPlayers: { peerId: string; name: string; level: number; charClass: string }[];
+  clock: MasterClock;
+  houseRules2026: OSE2026HouseRules;
+  onSelectPlayer: (peerId: string) => void;
+  onSave: (peerId: string, nextChar: CharacterState, summaryLog: string) => void;
+  onClose: () => void;
+}
 
 interface PlayerViewProps {
   initialRoom: string;
@@ -90,6 +119,7 @@ interface PlayerViewProps {
   onOpenPregenSelector?: (takenPregenIds?: string[], activeRoomCode?: string | null) => void;
   onPregenTakenConflict?: (info: { pregenId: string; charName: string; takenPregenIds: string[]; roomCode: string }) => void;
   onExitToHub: () => void;
+  dmInspectMode?: DmSheetInspectConfig;
 }
 
 interface PlayerSettings {
@@ -144,13 +174,34 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
   onOpenPregenSelector,
   onPregenTakenConflict,
   onExitToHub,
+  dmInspectMode,
 }) => {
+  const isDmInspect = Boolean(dmInspectMode);
   const storageKey = edition === '2026' ? PLAYER_STORAGE_KEY_2026 : PLAYER_STORAGE_KEY;
   const [char, setChar] = useState<CharacterState>(() => {
+    if (dmInspectMode) {
+      const san = sanitizeLightState(dmInspectMode.initialChar);
+      return {
+        ...dmInspectMode.initialChar,
+        edition: dmInspectMode.initialChar.edition || edition,
+        torchActive: san.torchActive,
+        torchTurns: san.torchTurns,
+        lanternActive: san.lanternActive,
+        lanternTurns: san.lanternTurns,
+      };
+    }
     try {
       const raw = localStorage.getItem(storageKey);
       if (raw) {
-        return hydratePregenCharacter({ ...createDefaultCharacter(edition), ...JSON.parse(raw), edition });
+        const hydrated = hydratePregenCharacter({ ...createDefaultCharacter(edition), ...JSON.parse(raw), edition });
+        const san = sanitizeLightState(hydrated);
+        return {
+          ...hydrated,
+          torchActive: san.torchActive,
+          torchTurns: san.torchTurns,
+          lanternActive: san.lanternActive,
+          lanternTurns: san.lanternTurns,
+        };
       }
     } catch {
       // ignore
@@ -158,9 +209,14 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
     return createDefaultCharacter(edition);
   });
 
-  const [houseRules2026, setHouseRules2026] = useState<OSE2026HouseRules>(OSE_2026_HOUSE_RULES_DEFAULT);
+  const [houseRules2026, setHouseRules2026] = useState<OSE2026HouseRules>(
+    dmInspectMode ? dmInspectMode.houseRules2026 : OSE_2026_HOUSE_RULES_DEFAULT
+  );
 
   const [settings, setSettings] = useState<PlayerSettings>(() => {
+    if (dmInspectMode) {
+      return { trackerMode: 'both', encounterFreq: 2, earlyWarning: true, showFreeDiceFab: false };
+    }
     try {
       const raw = localStorage.getItem(PLAYER_SETTINGS_KEY);
       if (raw) return JSON.parse(raw);
@@ -170,13 +226,25 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
     return { trackerMode: 'both', encounterFreq: 2, earlyWarning: true, showFreeDiceFab: true };
   });
 
-  const [statsLocked, setStatsLocked] = useState<boolean>(Boolean(char.statsLocked ?? char.wizardCompleted));
-  const [levelLocked, setLevelLocked] = useState<boolean>(() => !Boolean(char.statsLocked ?? char.wizardCompleted));
-  const [wizStep, setWizStep] = useState<number>(char.wizardCompleted ? -1 : 0);
+  const [statsLocked, setStatsLocked] = useState<boolean>(
+    dmInspectMode ? true : Boolean(char.statsLocked ?? char.wizardCompleted)
+  );
+  const [levelLocked, setLevelLocked] = useState<boolean>(() =>
+    dmInspectMode ? false : !Boolean(char.statsLocked ?? char.wizardCompleted)
+  );
+  const [wizStep, setWizStep] = useState<number>(
+    dmInspectMode ? -1 : char.wizardCompleted ? -1 : 0
+  );
   const [wizGold, setWizGold] = useState<number>(0);
 
+  // DM inspect baseline to track unsaved edits cleanly
+  const dmBaselineRef = useRef<string>(dmInspectMode ? JSON.stringify(char) : '');
+  const dmDirty = isDmInspect && JSON.stringify(char) !== dmBaselineRef.current;
+
   // Clock & exploration
-  const [clock, setClock] = useState<MasterClock>({ day: 1, hour: 8, minute: 0, fatigue: 0, encounterCounter: 0 });
+  const [clock, setClock] = useState<MasterClock>(
+    dmInspectMode ? dmInspectMode.clock : { day: 1, hour: 8, minute: 0, fatigue: 0, encounterCounter: 0 }
+  );
   const [initDexMod, setInitDexMod] = useState<boolean>(false);
   const [useRetreatBonus, setUseRetreatBonus] = useState<boolean>(false);
 
@@ -189,6 +257,10 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
   const clientRef = useRef<OSEP2PClient | null>(null);
   const persistentClientIdRef = useRef<string>('');
   const [myPeerId, setMyPeerId] = useState<string>(() => {
+    if (dmInspectMode) {
+      persistentClientIdRef.current = dmInspectMode.peerId;
+      return dmInspectMode.peerId;
+    }
     let pid = '';
     try {
       pid = localStorage.getItem(PLAYER_PEER_ID_KEY) || sessionStorage.getItem(PLAYER_PEER_ID_KEY) || '';
@@ -246,6 +318,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
   const [gridCalibration, setGridCalibration] = useState<GridCalibration>(DEFAULT_CAL);
   const [snippet, setSnippet] = useState<CroppedSnippetView | null>(null);
   const [lastDmSnippet, setLastDmSnippet] = useState<CroppedSnippetView | null>(() => {
+    if (dmInspectMode) return null;
     try {
       const raw = localStorage.getItem(LAST_DM_SNIPPET_KEY);
       if (raw) {
@@ -260,6 +333,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
     return null;
   });
   const [lastExplorationMap, setLastExplorationMap] = useState<{ title: string; url: string } | null>(() => {
+    if (dmInspectMode) return null;
     try {
       const raw = localStorage.getItem(LAST_EXPLORATION_MAP_KEY);
       if (raw) {
@@ -296,7 +370,8 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
   const [dialog, setDialog] = useState<CustomDialogConfig | null>(null);
   const [showIntentModal, setShowIntentModal] = useState(false);
   const [showPrepSpellModal, setShowPrepSpellModal] = useState(false);
-  const [pendingDeclSpell, setPendingDeclSpell] = useState<{ spellName: string; targetMode: 'ally' | 'enemy' } | null>(null);
+  const [pendingDeclSpell, setPendingDeclSpell] = useState<{ spellName: string; targetMode: 'ally' | 'enemy' | 'any' } | null>(null);
+  const lastPromptedSpellTurnRef = useRef<string>('');
   const [initBanner, setInitBanner] = useState<{ win: boolean; title: string; rolls: string; desc: string } | null>(null);
   const [turnBanner, setTurnBanner] = useState<{ side: 'pcs' | 'monsters'; text: string } | null>(null);
   const [dramaticBanner, setDramaticBanner] = useState<DramaticBannerData | null>(null);
@@ -305,6 +380,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
   const [showShopModal, setShowShopModal] = useState(false);
   const [spellModalTarget, setSpellModalTarget] = useState<{ school: 'clerigo' | 'mago' | 'druida' | 'ilusionista'; level: number } | null>(null);
   const [spellInfoModal, setSpellInfoModal] = useState<SpellDefinition | null>(null);
+  const [manualAoeSpell, setManualAoeSpell] = useState<string | null>(null);
   const [showLanguageModal, setShowLanguageModal] = useState(false);
   const [customLangInput, setCustomLangInput] = useState('');
   const [showAddEffectModal, setShowAddEffectModal] = useState(false);
@@ -443,12 +519,21 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
     img.src = objUrl;
   };
 
-  // Sync character when edition changes from Hub or switch
+  // Sync character when edition changes from Hub or switch (disabled during DM sheet inspection)
   useEffect(() => {
+    if (isDmInspect) return;
     try {
       const raw = localStorage.getItem(storageKey);
       if (raw) {
-        const parsed: CharacterState = hydratePregenCharacter({ ...createDefaultCharacter(edition), ...JSON.parse(raw), edition });
+        const hydrated = hydratePregenCharacter({ ...createDefaultCharacter(edition), ...JSON.parse(raw), edition });
+        const san = sanitizeLightState(hydrated);
+        const parsed: CharacterState = {
+          ...hydrated,
+          torchActive: san.torchActive,
+          torchTurns: san.torchTurns,
+          lanternActive: san.lanternActive,
+          lanternTurns: san.lanternTurns,
+        };
         const locked = Boolean(parsed.statsLocked ?? parsed.wizardCompleted);
         setChar(parsed);
         setStatsLocked(locked);
@@ -473,7 +558,34 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
       setStatsLocked(false);
       setLevelLocked(true);
     }
-  }, [edition, storageKey]);
+  }, [edition, storageKey, isDmInspect]);
+
+  // Reload character snapshot when DM switches which player sheet is inspected
+  useEffect(() => {
+    if (!dmInspectMode) return;
+    const san = sanitizeLightState(dmInspectMode.initialChar);
+    const nextChar: CharacterState = {
+      ...dmInspectMode.initialChar,
+      edition: dmInspectMode.initialChar.edition || edition,
+      torchActive: san.torchActive,
+      torchTurns: san.torchTurns,
+      lanternActive: san.lanternActive,
+      lanternTurns: san.lanternTurns,
+    };
+    setChar(nextChar);
+    setClock(dmInspectMode.clock);
+    setHouseRules2026(dmInspectMode.houseRules2026);
+    setStatsLocked(true);
+    setLevelLocked(false);
+    setWizStep(-1);
+    setSelectedArmorFilter(nextChar.selectedArmorName || 'none');
+    setSelectedMeleeName(nextChar.selectedMeleeName || '');
+    setSelectedMissileName(nextChar.selectedMissileName || '');
+    setMyPeerId(dmInspectMode.peerId);
+    persistentClientIdRef.current = dmInspectMode.peerId;
+    dmBaselineRef.current = JSON.stringify(nextChar);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dmInspectMode?.peerId]);
 
   // Derived OSE Stats
   const activeRace: RaceId = (char.race as RaceId) || 'humano';
@@ -543,7 +655,11 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
     () => acInfo.detectedArmors.some((a) => a.isLeather),
     [acInfo.detectedArmors]
   );
+  const prevArmorClassRef = useRef<CharacterClassId>(char.charClass);
   useEffect(() => {
+    const classChanged = prevArmorClassRef.current !== char.charClass;
+    prevArmorClassRef.current = char.charClass;
+    if (isDmInspect && !classChanged) return;
     if (isNoArmorClass && selectedArmorFilter !== 'none') {
       setSelectedArmorFilter('none');
       setChar((p) => (p.selectedArmorName === 'none' ? p : { ...p, selectedArmorName: 'none' }));
@@ -556,7 +672,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
         setChar((p) => (p.selectedArmorName === nextArmor ? p : { ...p, selectedArmorName: nextArmor }));
       }
     }
-  }, [isNoArmorClass, isLeatherOnlyClass, acInfo.detectedArmors, selectedArmorFilter]);
+  }, [isNoArmorClass, isLeatherOnlyClass, acInfo.detectedArmors, selectedArmorFilter, char.charClass, isDmInspect]);
 
   const meleeBonus = useMemo(
     () => combatInfo.b + OSE.gM(effAbilities.fue) + (activeMeleeWeapon?.bonus || 0) + buffAtk + fatiguePenalty,
@@ -582,26 +698,59 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
     [combatants, myPeerId, char.name]
   );
 
+  const playerAoePreview = useMemo<AoePreviewOverlay | null>(() => {
+    if (!myCombatant || myCombatant.isDead) return null;
+    const activeSpellName =
+      manualAoeSpell ||
+      (plannedTacticalAction?.type === 'spell' ? plannedTacticalAction.spellName : undefined) ||
+      (declaredIntent?.type === 'spell' ? declaredIntent.spellName : undefined) ||
+      '';
+    if (!activeSpellName) return null;
+    const spec = classifySpellSaveAndAoe(activeSpellName, char.level || 1, edition);
+    if (!spec?.aoe) return null;
+    const targetId = plannedTacticalAction?.targetId || selectedTargetId;
+    const aimTarget =
+      (targetId ? combatants.find((c) => c.id === targetId && c.id !== myCombatant.id && !c.isDead && c.hp > 0) : null) ||
+      combatants.find((c) => !c.isPc && !c.isNpcAlly && !c.isDead && c.hp > 0 && c.isRevealed) ||
+      null;
+    return {
+      shape: spec.aoe.shape,
+      originX: myCombatant.x,
+      originY: myCombatant.y,
+      aimX: aimTarget ? aimTarget.x : myCombatant.x + 120,
+      aimY: aimTarget ? aimTarget.y : myCombatant.y,
+      rangeFt: spec.aoe.rangeFt,
+      widthFt: spec.aoe.widthFt,
+      radiusFt: spec.aoe.radiusFt,
+      originGridSize: myCombatant.gridSize,
+      label: `${activeSpellName} · ${formatAoeMeasure(spec.aoe)}`,
+      tone: 'ally',
+    };
+  }, [myCombatant, manualAoeSpell, plannedTacticalAction, declaredIntent, selectedTargetId, combatants, char.level, edition]);
+
   const isConnected = connStatus === 'connected' || connStatus === 'local_connected';
 
-  // Persist local character & settings
+  // Persist local character & settings (isolated in DM inspect mode)
   useEffect(() => {
+    if (isDmInspect) return;
     try {
       localStorage.setItem(storageKey, JSON.stringify({ ...char, edition }));
     } catch {
       // ignore
     }
-  }, [char, edition, storageKey]);
+  }, [char, edition, storageKey, isDmInspect]);
 
   useEffect(() => {
+    if (isDmInspect) return;
     try {
       localStorage.setItem(PLAYER_SETTINGS_KEY, JSON.stringify(settings));
     } catch {
       // ignore
     }
-  }, [settings]);
+  }, [settings, isDmInspect]);
 
   useEffect(() => {
+    if (isDmInspect) return;
     try {
       if (lastDmSnippet?.dataUrl) {
         localStorage.setItem(LAST_DM_SNIPPET_KEY, JSON.stringify(lastDmSnippet));
@@ -609,9 +758,10 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
     } catch {
       // ignore quota errors on very large map images
     }
-  }, [lastDmSnippet]);
+  }, [lastDmSnippet, isDmInspect]);
 
   useEffect(() => {
+    if (isDmInspect) return;
     try {
       if (lastExplorationMap?.url) {
         localStorage.setItem(LAST_EXPLORATION_MAP_KEY, JSON.stringify(lastExplorationMap));
@@ -619,17 +769,18 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
     } catch {
       // ignore quota errors on very large map images
     }
-  }, [lastExplorationMap]);
+  }, [lastExplorationMap, isDmInspect]);
 
   const hasEscapedScene = Boolean(myCombatant?.hasFled);
-  const effectiveCombatActive = combatActive && !hasEscapedScene;
+  const effectiveCombatActive = !isDmInspect && combatActive && !hasEscapedScene;
 
   // Body combat class toggle
   useEffect(() => {
+    if (isDmInspect) return;
     if (effectiveCombatActive) document.body.classList.add('combat-mode-active');
     else document.body.classList.remove('combat-mode-active');
     return () => document.body.classList.remove('combat-mode-active');
-  }, [effectiveCombatActive]);
+  }, [effectiveCombatActive, isDmInspect]);
 
   // Sync character updates to connected DM
   const charRef = useRef(char);
@@ -697,6 +848,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
   };
 
   useEffect(() => {
+    if (isDmInspect) return;
     if (simActive && simRef.current) {
       simRef.current.setEdition(edition);
       simRef.current.syncPlayerChar({ ...charRef.current, edition, selectedArmorName: selectedArmorFilter });
@@ -705,7 +857,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
     if (isConnected && clientRef.current) {
       clientRef.current.send({ type: 'PLAYER_UPDATE', payload: buildNetworkPayload() });
     }
-  }, [char, selectedArmorFilter, initDexMod, isConnected, edition, simActive]);
+  }, [char, selectedArmorFilter, initDexMod, isConnected, edition, simActive, isDmInspect]);
 
   const handleHostMessage = (env: P2PEnvelope) => {
     const p = env.payload || {};
@@ -759,12 +911,14 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
               setPlannedTacticalAction(null);
               setSelectedTargetId(null);
               setPendingDeclSpell(null);
+              lastPromptedSpellTurnRef.current = '';
             } else if (p.phase === 'declaration') {
               const curDecl = declaredIntentRef.current;
-              const isLocked = curDecl?.type === 'turn_undead' || curDecl?.type === 'spell';
-              if (!isLocked) {
+              if (curDecl?.type !== 'turn_undead') {
                 setHasConfirmedTurn(false);
-                setPlannedTacticalAction(null);
+                if (curDecl?.type !== 'spell') {
+                  setPlannedTacticalAction(null);
+                }
               }
             }
             const curSyncedMe = latestMyCombatantRef.current;
@@ -785,6 +939,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
             if (!p.combatActive || p.phase === 'idle') {
               lastSyncedRoundRef.current = 1;
               lastOpenedDeclRoundRef.current = 0;
+              lastPromptedSpellTurnRef.current = '';
               setRoundNumber(1);
               setIsFreeSurpriseRound(false);
               setRoundIsSimultaneous(false);
@@ -905,10 +1060,18 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
           case 'TAKE_ITEM': {
             const idx = Number(p.index);
             if (!isNaN(idx)) {
-              setChar((prev) => ({
-                ...prev,
-                equipment: prev.equipment.filter((_, i) => i !== idx),
-              }));
+              setChar((prev) => {
+                const nextEq = prev.equipment.filter((_, i) => i !== idx);
+                const san = sanitizeLightState({ ...prev, equipment: nextEq });
+                return {
+                  ...prev,
+                  equipment: nextEq,
+                  torchActive: san.torchActive,
+                  torchTurns: san.torchTurns,
+                  lanternActive: san.lanternActive,
+                  lanternTurns: san.lanternTurns,
+                };
+              });
             }
             break;
           }
@@ -916,17 +1079,29 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
             const patch = p.patch as Partial<CharacterState> | undefined;
             if (patch && typeof patch === 'object') {
               setChar((prev) => {
-                const next: CharacterState = {
+                const nextEq = Array.isArray(patch.equipment) ? patch.equipment : prev.equipment;
+                const merged: CharacterState = {
                   ...prev,
                   ...patch,
                   abilities: patch.abilities ? { ...prev.abilities, ...patch.abilities } : prev.abilities,
                   coins: patch.coins ? { ...prev.coins, ...patch.coins } : prev.coins,
-                  equipment: Array.isArray(patch.equipment) ? patch.equipment : prev.equipment,
+                  equipment: nextEq,
                   spells: Array.isArray(patch.spells) ? patch.spells : prev.spells,
                   activeEffects: Array.isArray(patch.activeEffects) ? patch.activeEffects : prev.activeEffects,
                   hpHistory: patch.hpHistory ? { ...prev.hpHistory, ...patch.hpHistory } : prev.hpHistory,
                 };
+                const san = sanitizeLightState(merged);
+                const next: CharacterState = {
+                  ...merged,
+                  torchActive: san.torchActive,
+                  torchTurns: san.torchTurns,
+                  lanternActive: san.lanternActive,
+                  lanternTurns: san.lanternTurns,
+                };
                 if (next.hp > 0) setDeadDismissed(false);
+                if (patch.selectedArmorName !== undefined) setSelectedArmorFilter(patch.selectedArmorName || 'none');
+                if (patch.selectedMeleeName !== undefined) setSelectedMeleeName(patch.selectedMeleeName || '');
+                if (patch.selectedMissileName !== undefined) setSelectedMissileName(patch.selectedMissileName || '');
                 return next;
               });
               if (!p.silent) {
@@ -973,7 +1148,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
           case 'APPLY_EFFECT': {
             if (p.name) {
               const newEff: ActiveEffect = {
-                id: `eff_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                id: p.id ? String(p.id) : `eff_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
                 name: String(p.name),
                 ac: Number(p.ac) || 0,
                 atk: Number(p.atk) || 0,
@@ -982,10 +1157,28 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                 type: (p.type as 'buff' | 'debuff') || 'debuff',
                 duration: p.duration !== undefined && p.duration !== null ? Number(p.duration) : null,
                 unit: p.unit === 'turns' ? 'turns' : 'rounds',
+                ...(typeof p.minAcAsc === 'number' ? { minAcAsc: p.minAcAsc } : {}),
+                ...(p.note ? { note: String(p.note) } : {}),
+                ...(p.dmgDice ? { dmgDice: String(p.dmgDice) } : {}),
               };
               setChar((prev) => ({
                 ...prev,
-                activeEffects: [...prev.activeEffects.filter((e) => e.name !== newEff.name), newEff],
+                activeEffects: [...prev.activeEffects.filter((e) => e.name.toLowerCase() !== newEff.name.toLowerCase()), newEff],
+              }));
+            }
+            break;
+          }
+          case 'REMOVE_EFFECT': {
+            const removeId = p.id ? String(p.id) : '';
+            const removeName = p.name ? String(p.name).toLowerCase() : '';
+            if (removeId || removeName) {
+              setChar((prev) => ({
+                ...prev,
+                activeEffects: prev.activeEffects.filter((e) => {
+                  if (removeId && e.id === removeId) return false;
+                  if (removeName && e.name.toLowerCase() === removeName) return false;
+                  return true;
+                }),
               }));
             }
             break;
@@ -1000,7 +1193,12 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
           }
           case 'TURN_CANCEL_ACK': {
             setHasConfirmedTurn(false);
-            setPlannedTacticalAction(null);
+            const curDecl = declaredIntentRef.current;
+            if (curDecl?.type === 'spell' && curDecl.spellName) {
+              setPlannedTacticalAction({ type: 'spell', spellName: curDecl.spellName });
+            } else {
+              setPlannedTacticalAction(null);
+            }
             setSelectedTargetId(null);
             break;
           }
@@ -1316,21 +1514,23 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
 
   const autoConnectRanRef = useRef<string | null>(null);
   useEffect(() => {
+    if (isDmInspect) return;
     if (!devMode && autoConnectRoom && autoConnectRanRef.current !== autoConnectRoom) {
       autoConnectRanRef.current = autoConnectRoom;
       connectToRoom(autoConnectRoom);
       onAutoConnectConsumed?.();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [autoConnectRoom, devMode]);
+  }, [autoConnectRoom, devMode, isDmInspect]);
 
   useEffect(() => {
+    if (isDmInspect) return;
     if (devMode && wizStep === -1 && !simStartedRef.current && !clientRef.current) {
       simStartedRef.current = true;
       startDevSimulation('mixed');
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [devMode, wizStep]);
+  }, [devMode, wizStep, isDmInspect]);
 
   useEffect(() => {
     return () => {
@@ -1366,43 +1566,25 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
       }
     }
 
-    let torchTurns = prev.torchTurns;
-    let torchActive = prev.torchActive;
-    if (torchActive) {
-      torchTurns -= turns;
-      if (torchTurns <= 0) {
-        torchActive = false;
-        torchTurns = 0;
-        msgs.push({ cls: 'alert-msg-red', text: '¡Tu antorcha se ha apagado!' });
-      } else if (settings.earlyWarning && torchTurns === 1) {
-        msgs.push({ cls: 'alert-msg-yellow', text: 'Tu antorcha parpadea (1 turno restante).' });
-      }
-    }
-    const activeTorch = torchActive;
-    const nextTorchTurns = torchTurns;
-
-    let lanternTurns = prev.lanternTurns;
-    let lanternActive = prev.lanternActive;
-    if (lanternActive) {
-      lanternTurns -= turns;
-      if (lanternTurns <= 0) {
-        lanternActive = false;
-        lanternTurns = 0;
-        msgs.push({ cls: 'alert-msg-red', text: '¡Tu linterna se ha quedado sin aceite!' });
-      } else if (settings.earlyWarning && lanternTurns <= 2) {
-        msgs.push({ cls: 'alert-msg-yellow', text: `Linterna con poco aceite (${lanternTurns}T).` });
-      }
-    }
-    const activeLantern = lanternActive;
-    const nextLanternTurns = lanternTurns;
+    const lightAdv = advanceLightResources({
+      equipment: prev.equipment,
+      torchActive: prev.torchActive,
+      torchTurns: prev.torchTurns,
+      lanternActive: prev.lanternActive,
+      lanternTurns: prev.lanternTurns,
+      turns,
+      earlyWarning: settings.earlyWarning,
+    });
+    lightAdv.alerts.forEach((a) => msgs.push(a));
 
     const nextChar: CharacterState = {
       ...prev,
       activeEffects: nextEffects,
-      torchActive,
-      torchTurns,
-      lanternActive,
-      lanternTurns,
+      equipment: lightAdv.equipment,
+      torchActive: lightAdv.torchActive,
+      torchTurns: lightAdv.torchTurns,
+      lanternActive: lightAdv.lanternActive,
+      lanternTurns: lightAdv.lanternTurns,
     };
     charRef.current = nextChar;
     setChar(nextChar);
@@ -1440,11 +1622,6 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
     }
 
     if (alwaysOpenModal || msgs.length > 0) {
-      // Capture light summary hint if alwaysOpenModal
-      void activeTorch;
-      void nextTorchTurns;
-      void activeLantern;
-      void nextLanternTurns;
       void activeSpellSummaries;
       setTurnAlertMessages(msgs);
       setShowTurnAlertModal(true);
@@ -1484,24 +1661,12 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
       dice,
     };
     setDiceNarrative(full);
-    if (isConnected && clientRef.current) {
-      clientRef.current.send({
+    if (isConnected) {
+      sendToHost({
         type: 'PLAYER_BLIND_ROLL',
         payload: { id: full.id, title, roll, target, success, breakdown, dice, charName: char.name || 'Jugador' },
       });
     }
-  };
-
-  const formatActiveEffectBadge = (eff: ActiveEffect): string => {
-    const mods: string[] = [];
-    if (eff.ac) mods.push(`${OSE.fS(eff.ac)} CA`);
-    if (eff.atk) mods.push(`${OSE.fS(eff.atk)} Atq`);
-    if (eff.dmg) mods.push(`${OSE.fS(eff.dmg)} Daño`);
-    if (eff.save) mods.push(`${OSE.fS(eff.save)} TS`);
-    if (eff.dmgDice) mods.push(`+${eff.dmgDice} daño`);
-    const durUnit = eff.unit === 'rounds' ? 'A' : 'T';
-    const durText = eff.duration !== null ? `${eff.duration}${durUnit}` : 'Perm';
-    return `${eff.name}${mods.length ? ` [${mods.join(', ')}]` : ''} (${durText})`;
   };
 
   const getAdventureSkillTarget = (sourceId: string): number => {
@@ -1879,7 +2044,9 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
   const canMoveNow = Boolean(
     isMySideTurn &&
       !hasConfirmedTurn &&
-      (!declaredIntent || declaredIntent.type === 'attack' || declaredIntent.type === 'retreat' || declaredIntent.type === 'flee')
+      (!declaredIntent || declaredIntent.type === 'attack' || declaredIntent.type === 'retreat' || declaredIntent.type === 'flee') &&
+      myCombatant?.plannedAction?.type !== 'spell' &&
+      myCombatant?.plannedAction?.type !== 'turn_undead'
   );
 
   const canMoveFreelyOutOfCombat = Boolean(
@@ -1894,14 +2061,45 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
       !myCombatant.isPetrified
   );
 
-  const isAutoDeclaredAction = declaredIntent?.type === 'turn_undead' || declaredIntent?.type === 'spell';
+  const isAutoDeclaredAction = declaredIntent?.type === 'turn_undead';
 
-  const getDeclSpellTargetMode = (spellName: string): 'ally' | 'enemy' | 'none' => {
-    const n = spellName.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-    if (/curar|sanar|restaurar|neutralizar|quitar miedo/.test(n)) return 'ally';
-    if (/encantar|proyectil|retener|causar|paralizar|petrificar|dedo de la muerte/.test(n)) return 'enemy';
-    return 'none';
-  };
+  // Auto-prompt target selection on player's turn ONLY when the declared spell requires a target
+  useEffect(() => {
+    if (!effectiveCombatActive || !isMySideTurn || hasConfirmedTurn || diceNarrative || initBanner) return;
+    if (declaredIntent?.type !== 'spell' || !declaredIntent.spellName) return;
+    if (plannedTacticalAction?.targetId) return;
+
+    const req = getSpellTargetRequirement(declaredIntent.spellName);
+    if (req === 'none') return;
+
+    const turnKey = `${roundNumber}-${combatPhase}-${activeSide}-${declaredIntent.spellName}`;
+    if (lastPromptedSpellTurnRef.current === turnKey) return;
+
+    const hasCandidates = combatants.some((c) => {
+      if (c.isDead || c.hasFled || c.hp <= 0) return false;
+      if (!c.isPc && !c.isNpcAlly && !c.isRevealed) return false;
+      if (req === 'ally') return c.isPc || Boolean(c.isNpcAlly);
+      if (req === 'any') return true;
+      return !c.isPc && !c.isNpcAlly;
+    });
+    if (!hasCandidates) return;
+
+    lastPromptedSpellTurnRef.current = turnKey;
+    setPendingDeclSpell({ spellName: declaredIntent.spellName, targetMode: req });
+    setShowPrepSpellModal(true);
+  }, [
+    effectiveCombatActive,
+    isMySideTurn,
+    hasConfirmedTurn,
+    diceNarrative,
+    initBanner,
+    declaredIntent,
+    plannedTacticalAction?.targetId,
+    roundNumber,
+    combatPhase,
+    activeSide,
+    combatants,
+  ]);
 
   const commitDeclaredSpell = (spellDisplayName: string, target?: { id: string; name: string } | null) => {
     const decl: CombatDeclaration = {
@@ -1918,7 +2116,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
       targetId: target?.id || null,
       targetName: target?.name,
     });
-    setHasConfirmedTurn(true);
+    setHasConfirmedTurn(false);
     setPendingDeclSpell(null);
     setShowPrepSpellModal(false);
     if (simActive || clientRef.current) {
@@ -1964,30 +2162,19 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
   };
 
   const handleChooseDeclaredSpell = (spellDisplayName: string) => {
-    const mode = getDeclSpellTargetMode(spellDisplayName);
-    if (mode !== 'none') {
-      const candidates = combatants.filter((c) => {
-        if (c.isDead || c.hp <= 0) return false;
-        return mode === 'ally' ? c.isPc || Boolean(c.isNpcAlly) : !c.isPc && !c.isNpcAlly;
-      });
-      if (candidates.length > 0) {
-        setPendingDeclSpell({ spellName: spellDisplayName, targetMode: mode });
-        return;
-      }
-    }
     commitDeclaredSpell(spellDisplayName, null);
   };
 
   const promptLootCorpse = (corpse: Combatant) => {
     if (!simActive && (!isConnected || !clientRef.current)) return;
-    if (corpse.isPc || !corpse.isDead || corpse.isFleeing || corpse.hasFled) return;
+    if (corpse.isPc || corpse.isNpcAlly || !corpse.isDead || corpse.isFleeing || corpse.hasFled) return;
     if (myCombatant) {
       if (myCombatant.isDead || myCombatant.hp <= 0) {
         setDialog({ title: 'PERSONAJE ABATIDO', message: 'No puedes saquear mientras estés abatido.', mode: 'alert' });
         return;
       }
       if (effectiveCombatActive) {
-        const livingEnemiesCount = combatants.filter((c) => !c.isPc && c.hp > 0 && !c.isDead && !c.isFleeing && !c.hasFled).length;
+        const livingEnemiesCount = combatants.filter((c) => !c.isPc && !c.isNpcAlly && c.hp > 0 && !c.isDead && !c.isFleeing && !c.hasFled).length;
         if (livingEnemiesCount > 0 && activeSide !== 'pcs' && !roundIsSimultaneous) {
           setDialog({ title: 'NO ES TU TURNO', message: 'Solo puedes saquear cadáveres durante el turno de los aventureros en combate.', mode: 'alert' });
           return;
@@ -2018,7 +2205,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
     setSelectedTargetId(targetId);
     const target = combatants.find((c) => c.id === targetId);
     if (!target) return;
-    if (target.isDead && !target.isPc) {
+    if (target.isDead && !target.isPc && !target.isNpcAlly) {
       if (target.isFleeing || target.hasFled) return;
       promptLootCorpse(target);
       return;
@@ -2026,8 +2213,33 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
     if (!isMySideTurn || hasConfirmedTurn) return;
     if (target.isDead || target.hasFled) return;
 
-    // Declared spell and Turn Undead resolve automatically — never re-prompt for a target after initiative
-    if (declaredIntent?.type === 'spell' || declaredIntent?.type === 'turn_undead') {
+    if (declaredIntent?.type === 'turn_undead') {
+      return;
+    }
+
+    // Declared spell: allow selecting valid target if the spell uses one; movement remains locked
+    if (declaredIntent?.type === 'spell') {
+      const spName = declaredIntent.spellName || plannedTacticalAction?.spellName || 'Conjuro';
+      const req = getSpellTargetRequirement(spName);
+      if (req === 'none') return;
+      const valid =
+        req === 'ally'
+          ? Boolean(target.isPc || target.isNpcAlly)
+          : req === 'any'
+            ? Boolean(target.isPc || target.isNpcAlly || target.isRevealed)
+            : Boolean(!target.isPc && !target.isNpcAlly && target.isRevealed);
+      if (!valid) return;
+      const nextAction: PlannedAction = {
+        type: 'spell',
+        spellName: spName,
+        targetId: target.id,
+        targetName: target.name,
+        targetLockedAt: Date.now(),
+      };
+      setPlannedTacticalAction(nextAction);
+      if (simActive || clientRef.current) {
+        sendToHost({ type: 'TACTICAL_TARGET_PREVIEW', payload: { action: nextAction } });
+      }
       return;
     }
 
@@ -2146,6 +2358,23 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
 
   const confirmTacticalTurn = () => {
     if (!isMySideTurn || hasConfirmedTurn) return;
+    if (declaredIntent?.type === 'spell' && declaredIntent.spellName) {
+      const req = getSpellTargetRequirement(declaredIntent.spellName);
+      if (req !== 'none' && !plannedTacticalAction?.targetId) {
+        const hasCandidates = combatants.some((c) => {
+          if (c.isDead || c.hasFled || c.hp <= 0) return false;
+          if (!c.isPc && !c.isNpcAlly && !c.isRevealed) return false;
+          if (req === 'ally') return c.isPc || Boolean(c.isNpcAlly);
+          if (req === 'any') return true;
+          return !c.isPc && !c.isNpcAlly;
+        });
+        if (hasCandidates) {
+          setPendingDeclSpell({ spellName: declaredIntent.spellName, targetMode: req });
+          setShowPrepSpellModal(true);
+          return;
+        }
+      }
+    }
     setHasConfirmedTurn(true);
     let actionToSend = plannedTacticalAction;
     if (!actionToSend && declaredIntent?.type === 'retreat') {
@@ -2173,38 +2402,100 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
   // =========================================================================
   const toggleLightSource = (lightType: 'torch' | 'lantern') => {
     if (settings.trackerMode === 'disabled') return;
-    setChar((prev) => {
-      if (lightType === 'torch') {
-        if (!prev.torchActive && prev.torchTurns <= 0) {
-          setDialog({ title: 'ANTORCHA AGOTADA', message: 'Tu antorcha tiene 0 turnos. Pulsa en el contador "0/6T ↺" para encender una nueva.', mode: 'alert' });
-          return prev;
-        }
-        return { ...prev, torchActive: !prev.torchActive };
+    const cur = charRef.current;
+    const counts = getLightInventoryCounts(cur.equipment);
+    if (lightType === 'torch') {
+      if (!counts.hasTorch) {
+        setDialog({ title: 'SIN ANTORCHA', message: 'No llevas ninguna antorcha en el equipo.', mode: 'alert' });
+        return;
       }
-      if (!prev.lanternActive && prev.lanternTurns <= 0) {
-        setDialog({ title: 'LINTERNA SIN ACEITE', message: 'Tu linterna tiene 0 turnos. Pulsa en el contador "0/24T ↺" para rellenar aceite.', mode: 'alert' });
-        return prev;
+      if (!cur.torchActive && cur.torchTurns <= 0) {
+        setDialog({
+          title: 'ANTORCHA SIN PREPARAR',
+          message: `Tienes ${counts.torchCount} antorcha(s) en equipo. Pulsa en "0/6T ↺" para encender una (6 turnos).`,
+          mode: 'alert',
+        });
+        return;
       }
-      return { ...prev, lanternActive: !prev.lanternActive };
-    });
+      setChar((prev) => ({ ...prev, torchActive: !prev.torchActive }));
+      return;
+    }
+    if (!counts.hasLantern) {
+      setDialog({ title: 'SIN LINTERNA', message: 'No llevas ninguna linterna en el equipo.', mode: 'alert' });
+      return;
+    }
+    if (!cur.lanternActive && cur.lanternTurns <= 0) {
+      setDialog({
+        title: 'LINTERNA SIN ACEITE',
+        message: counts.hasOil
+          ? `Tu linterna tiene 0 turnos. Pulsa en "0/24T ↺" para consumir 1 frasco de aceite (tienes ${counts.oilCount}).`
+          : 'Tu linterna está vacía y no te quedan frascos de aceite en el equipo.',
+        mode: 'alert',
+      });
+      return;
+    }
+    setChar((prev) => ({ ...prev, lanternActive: !prev.lanternActive }));
   };
 
   const refillLightSource = (lightType: 'torch' | 'lantern') => {
+    const cur = charRef.current;
+    const counts = getLightInventoryCounts(cur.equipment);
     if (lightType === 'torch') {
+      if (!counts.hasTorch) {
+        setDialog({ title: 'SIN ANTORCHAS', message: 'No te quedan antorchas en el equipo.', mode: 'alert' });
+        return;
+      }
+      const replacePartial = cur.torchTurns > 0;
+      if (replacePartial && counts.torchCount <= 1) {
+        setDialog({
+          title: 'ÚLTIMA ANTORCHA',
+          message: `Esta es tu única antorcha y aún le quedan ${cur.torchTurns}/6 turnos. No puedes recargarla gratis sin otra antorcha en la mochila.`,
+          mode: 'alert',
+        });
+        return;
+      }
       setDialog({
-        title: 'NUEVA ANTORCHA',
-        message: '¿Recargar el contador de antorcha a 6 turnos (1 hora)?',
+        title: 'ENCENDER NUEVA ANTORCHA',
+        message: replacePartial
+          ? `¿Descartar la antorcha actual (${cur.torchTurns}/6T) y preparar una nueva (6T)? Se consumirá 1 antorcha (quedan ${counts.torchCount}).`
+          : `¿Preparar una antorcha nueva de tu mochila (6 turnos / 1 hora)? Tienes ${counts.torchCount} antorcha(s).`,
         mode: 'confirm',
-        onConfirm: () => setChar((p) => ({ ...p, torchTurns: 6 })),
+        onConfirm: () =>
+          setChar((p) => {
+            if (replacePartial) {
+              const res = consumeTorchItem(p.equipment, 1);
+              if (res.deducted <= 0) return p;
+              return { ...p, equipment: res.next, torchTurns: 6 };
+            }
+            return { ...p, torchTurns: 6 };
+          }),
       });
-    } else {
-      setDialog({
-        title: 'RELLENAR ACEITE',
-        message: '¿Rellenar el frasco de la linterna a 24 turnos (4 horas)?',
-        mode: 'confirm',
-        onConfirm: () => setChar((p) => ({ ...p, lanternTurns: 24 })),
-      });
+      return;
     }
+
+    if (!counts.hasLantern) {
+      setDialog({ title: 'SIN LINTERNA', message: 'No llevas ninguna linterna en el equipo.', mode: 'alert' });
+      return;
+    }
+    if (!counts.hasOil) {
+      setDialog({
+        title: 'SIN ACEITE',
+        message: 'Necesitas al menos 1 frasco de aceite en el equipo para rellenar la linterna (24 turnos).',
+        mode: 'alert',
+      });
+      return;
+    }
+    setDialog({
+      title: 'RELLENAR ACEITE',
+      message: `¿Consumir 1 frasco de aceite (${counts.oilCount} disponible(s)) para rellenar la linterna a 24 turnos (4 horas)?`,
+      mode: 'confirm',
+      onConfirm: () =>
+        setChar((p) => {
+          const res = consumeOilFlaskItem(p.equipment, 1);
+          if (res.deducted <= 0) return p;
+          return { ...p, equipment: res.next, lanternTurns: 24 };
+        }),
+    });
   };
 
   const dropEquipmentItem = (item: CharacterState['equipment'][number]) => {
@@ -2213,8 +2504,19 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
       message: `¿Dejar "${item.name}" en el suelo?`,
       mode: 'confirm',
       onConfirm: () => {
-        setChar((p) => ({ ...p, equipment: p.equipment.filter((x) => x.id !== item.id) }));
-        if (simActive || (isConnected && clientRef.current)) {
+        setChar((p) => {
+          const nextEq = p.equipment.filter((x) => x.id !== item.id);
+          const san = sanitizeLightState({ ...p, equipment: nextEq });
+          return {
+            ...p,
+            equipment: nextEq,
+            torchActive: san.torchActive,
+            torchTurns: san.torchTurns,
+            lanternActive: san.lanternActive,
+            lanternTurns: san.lanternTurns,
+          };
+        });
+        if (!isDmInspect && (simActive || (isConnected && clientRef.current))) {
           sendToHost({ type: 'PLAYER_DROP_ITEM', payload: { name: item.name, weight: item.weight } });
         }
       },
@@ -2263,7 +2565,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
         dice: r.rolls.map((x) => ({ faces: r.faces, result: x })),
       });
       if (targetPeerOrId && isConnected) {
-        clientRef.current?.send({
+        sendToHost({
           type: 'CAST_TARGETED_SPELL',
           payload: { targetPeerId: targetPeerOrId, spellName: displayName, hpHeal: isHeal ? r.total : 0, effectData: null },
         });
@@ -2280,51 +2582,27 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
       return;
     }
 
-    const dur = parseSpellDuration(spellDef.d, char.level);
-    const v = dur.value;
-    const unit = dur.unit;
-    const unitLabel = unit === 'rounds' ? 'asaltos' : 'turnos';
-    let newEff: ActiveEffect | null = null;
-    let msg = `Has lanzado ${displayName}.`;
-
-    const lower = displayName.toLowerCase();
-    if (displayName === 'Escudo') {
-      newEff = { id: `eff_${Date.now()}`, name: 'Escudo', ac: 0, atk: 0, dmg: 0, save: 0, type: 'buff', duration: 2, unit: 'turns' };
-      msg += '\nCA base 15 [4] durante 2 turnos.';
-    } else if (lower.includes('protección contra el mal')) {
-      newEff = { id: `eff_${Date.now()}`, name: 'Prot. contra el mal', ac: 1, atk: 0, dmg: 0, save: 1, type: 'buff', duration: v || 6, unit };
-      msg += `\n+1 CA y +1 TS (${v || 6} ${unitLabel}).`;
-    } else if (displayName === 'Bendición') {
-      newEff = { id: `eff_${Date.now()}`, name: 'Bendición', ac: 0, atk: 1, dmg: 1, save: 0, type: 'buff', duration: v || 6, unit };
-      msg += `\n+1 ataque y daño (${v || 6} ${unitLabel}).`;
-    } else if (displayName === 'Infortunio' || displayName === 'Flagelo') {
-      newEff = { id: `eff_${Date.now()}`, name: 'Infortunio', ac: 0, atk: -1, dmg: -1, save: 0, type: 'debuff', duration: v || 6, unit };
-      msg += `\n-1 ataque y daño (${v || 6} ${unitLabel}).`;
-    } else if (displayName === 'Celeridad' || displayName === 'Velocidad') {
-      newEff = { id: `eff_${Date.now()}`, name: 'Celeridad', ac: 0, atk: 0, dmg: 0, save: 0, type: 'buff', duration: v || 3, unit };
-      msg += `\nDuplica movimiento y ataques (${v || 3} ${unitLabel}).`;
-    } else if (lower.includes('luz')) {
-      newEff = { id: `eff_${Date.now()}`, name: displayName, ac: 0, atk: 0, dmg: 0, save: 0, type: 'buff', duration: v || 12, unit };
-      msg += `\nIluminación mágica (${v || 12} ${unitLabel}).`;
-    } else if (displayName === 'Resistir fuego') {
-      newEff = { id: `eff_${Date.now()}`, name: 'Resistir fuego', ac: 0, atk: 0, dmg: 0, save: 2, type: 'buff', duration: v || 2, unit };
-      msg += `\n+2 TS vs fuego (${v || 2} ${unitLabel}).`;
-    } else if (displayName === 'Resistir frío') {
-      newEff = { id: `eff_${Date.now()}`, name: 'Resistir frío', ac: 0, atk: 0, dmg: 0, save: 2, type: 'buff', duration: v || 6, unit };
-      msg += `\n+2 TS vs frío (${v || 6} ${unitLabel}).`;
-    } else if (v > 0) {
-      newEff = { id: `eff_${Date.now()}`, name: displayName, ac: 0, atk: 0, dmg: 0, save: 0, type: 'buff', duration: v, unit };
-      msg += `\nEfecto activo durante ${v} ${unitLabel}.`;
-    }
+    const resolved = resolveSpellActiveEffect(displayName, spellDef.d, char.level);
+    const newEff = resolved.effect;
+    const msg = `Has lanzado ${displayName}.\n${resolved.summary}`;
 
     if (newEff) {
       if (targetPeerOrId && isConnected && targetPeerOrId !== myPeerId) {
-        clientRef.current?.send({
+        sendToHost({
           type: 'CAST_TARGETED_SPELL',
-          payload: { targetPeerId: targetPeerOrId, spellName: displayName, hpHeal: 0, effectData: newEff },
+          payload: {
+            targetPeerId: targetPeerOrId,
+            spellName: displayName,
+            hpHeal: 0,
+            effectData: newEff,
+            conditions: resolved.conditions || null,
+          },
         });
       } else {
-        setChar((p) => ({ ...p, activeEffects: [...p.activeEffects, newEff!] }));
+        setChar((p) => ({
+          ...p,
+          activeEffects: [...p.activeEffects.filter((e) => e.name.toLowerCase() !== newEff.name.toLowerCase()), newEff],
+        }));
       }
     }
     setDialog({ title: 'CONJURO LANZADO', message: msg, mode: 'alert' });
@@ -2427,14 +2705,19 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
     if (inWizard) {
       setWizGold((g) => g - priceMo);
     }
-    setChar((prev) => ({
-      ...prev,
-      coins: { ...prev.coins, mo: Math.max(0, (inWizard ? wizGold : prev.coins.mo) - priceMo) },
-      equipment: [
+    setChar((prev) => {
+      const nextEq = [
         ...prev.equipment,
         { id: `eq_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`, name, weight: weightMo, equipped: true },
-      ],
-    }));
+      ];
+      const nextTorchTurns = isTorchItem(name) && prev.torchTurns <= 0 ? 6 : prev.torchTurns;
+      return {
+        ...prev,
+        coins: { ...prev.coins, mo: Math.max(0, (inWizard ? wizGold : prev.coins.mo) - priceMo) },
+        equipment: nextEq,
+        torchTurns: nextTorchTurns,
+      };
+    });
   };
 
   // =========================================================================
@@ -2705,13 +2988,13 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
 
   // Full Long Rest (matches original restHeal)
   const handleLongRest = () => {
-    if (isConnected && clientRef.current) {
+    if (isConnected) {
       setDialog({
         title: 'DESCANSO LARGO',
         message: '¿Tu personaje dormirá 8 horas?',
         mode: 'confirm',
         onConfirm: () => {
-          clientRef.current?.send({ type: 'PLAYER_SLEEP_START', payload: { hours: 8, charName: char.name || 'PJ' } });
+          sendToHost({ type: 'PLAYER_SLEEP_START', payload: { hours: 8, turns: 48, charName: char.name || 'PJ' } });
           setSleepLockTurns(48);
         },
       });
@@ -2737,25 +3020,23 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
     });
 
     setChar((prev) => {
-      let torchTurns = prev.torchTurns;
-      let torchActive = prev.torchActive;
-      if (torchActive) {
-        torchTurns = 0;
-        torchActive = false;
-      }
-      let lanternTurns = prev.lanternTurns;
-      let lanternActive = prev.lanternActive;
-      if (lanternActive) {
-        lanternTurns = Math.max(0, lanternTurns - 48);
-        if (lanternTurns === 0) lanternActive = false;
-      }
+      const lightAdv = advanceLightResources({
+        equipment: prev.equipment,
+        torchActive: prev.torchActive,
+        torchTurns: prev.torchTurns,
+        lanternActive: prev.lanternActive,
+        lanternTurns: prev.lanternTurns,
+        turns: 48,
+        earlyWarning: false,
+      });
       return {
         ...prev,
         hp: Math.min(prev.maxHp, prev.hp + heal),
-        torchActive,
-        torchTurns,
-        lanternActive,
-        lanternTurns,
+        equipment: lightAdv.equipment,
+        torchActive: lightAdv.torchActive,
+        torchTurns: lightAdv.torchTurns,
+        lanternActive: lightAdv.lanternActive,
+        lanternTurns: lightAdv.lanternTurns,
         spells: prev.spells.map((s) => ({ ...s, spent: false })),
         activeEffects: [],
       };
@@ -2923,9 +3204,13 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
   const isLangOverLimit = extraSelectedTokens.length > maxExtraLanguages;
 
   const prevNativeRef = useRef<string[]>(nativeLanguages);
+  const prevNativeKeyRef = useRef<string>(nativeLanguages.join('|'));
   useEffect(() => {
+    const nextKey = nativeLanguages.join('|');
+    if (prevNativeKeyRef.current === nextKey) return;
     const prevNative = prevNativeRef.current;
     prevNativeRef.current = nativeLanguages;
+    prevNativeKeyRef.current = nextKey;
     setChar((p) => {
       const synced = syncLanguagesOnRuleChange(p.languages, prevNative, nativeLanguages);
       return synced === p.languages ? p : { ...p, languages: synced };
@@ -3556,9 +3841,158 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
     setCropViewerOpen(true);
   };
 
+  const handleDmInspectSave = () => {
+    if (!dmInspectMode) return;
+    const san = sanitizeLightState(char);
+    const finalChar: CharacterState = {
+      ...char,
+      edition: char.edition || edition,
+      selectedArmorName: selectedArmorFilter,
+      selectedMeleeName: selectedMeleeName || char.selectedMeleeName,
+      selectedMissileName: selectedMissileName || char.selectedMissileName,
+      torchActive: san.torchActive,
+      torchTurns: san.torchTurns,
+      lanternActive: san.lanternActive,
+      lanternTurns: san.lanternTurns,
+    };
+    const lightParts: string[] = [];
+    if (finalChar.torchActive) lightParts.push(`Antorcha ${finalChar.torchTurns}T`);
+    if (finalChar.lanternActive) lightParts.push(`Linterna ${finalChar.lanternTurns}T`);
+    if (finalChar.activeEffects.some((e) => isMagicLightEffectName(e.name))) lightParts.push('Luz mágica');
+    const summary = `[ÁRBITRO EDITÓ FICHA] ${finalChar.name}: ${finalChar.charClass.toUpperCase()} Nv ${finalChar.level}, ${finalChar.hp}/${finalChar.maxHp} PG, ${finalChar.spells.length} conjuro(s), ${finalChar.equipment.length} objeto(s)${lightParts.length ? ` · Luz: ${lightParts.join(', ')}` : ' · Sin luz'}.`;
+    dmBaselineRef.current = JSON.stringify(finalChar);
+    dmInspectMode.onSave(dmInspectMode.peerId, finalChar, summary);
+  };
+
+  const handleDmInspectClose = () => {
+    if (!dmInspectMode) return;
+    if (dmDirty) {
+      setDialog({
+        title: 'CAMBIOS SIN GUARDAR',
+        message: 'Has modificado la ficha pero aún no has guardado los cambios. ¿Salir y descartar?',
+        mode: 'confirm',
+        onConfirm: () => dmInspectMode.onClose(),
+      });
+      return;
+    }
+    dmInspectMode.onClose();
+  };
+
   return (
     <>
-      {renderWizard()}
+      {!isDmInspect && renderWizard()}
+
+      {dmInspectMode && (
+        <div
+          style={{
+            position: 'sticky',
+            top: 0,
+            zIndex: 100080,
+            background: '#0f172a',
+            color: '#f8fafc',
+            borderBottom: '2px solid #00ff88',
+            padding: '8px 10px',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '6px',
+            boxShadow: '0 4px 12px rgba(0, 0, 0, 0.45)',
+          }}
+        >
+          <div className="flex justify-between align-center flex-wrap gap-4">
+            <div className="flex align-center gap-4 flex-wrap">
+              <strong style={{ fontFamily: 'var(--font-heading)', fontSize: '0.92rem', letterSpacing: '0.03em' }}>
+                VISTA DE ÁRBITRO · FICHA REAL DE {dmInspectMode.playerName.toUpperCase()}
+              </strong>
+              {dmDirty && (
+                <span className="trait-badge" style={{ margin: 0, background: '#d97706', color: '#fff', fontSize: '0.68rem' }}>
+                  Sin guardar
+                </span>
+              )}
+            </div>
+            <div className="flex align-center gap-4 flex-wrap">
+              <button
+                type="button"
+                className="btn-action clickable"
+                style={{
+                  padding: '4px 10px',
+                  fontSize: '0.74rem',
+                  background: statsLocked ? '#334155' : '#b45309',
+                  color: '#fff',
+                  border: '1px solid #94a3b8',
+                }}
+                onClick={() => {
+                  const nextLocked = !statsLocked;
+                  setStatsLocked(nextLocked);
+                  setLevelLocked(!nextLocked);
+                }}
+                title="Desbloquear o bloquear edición de atributos y clase"
+              >
+                {statsLocked ? 'Editar Atrib./Clase' : 'Bloquear Atrib.'}
+              </button>
+              <button
+                type="button"
+                className="btn-action clickable"
+                style={{
+                  padding: '4px 12px',
+                  fontSize: '0.76rem',
+                  fontWeight: 800,
+                  background: dmDirty ? '#16a34a' : '#1e293b',
+                  color: '#fff',
+                  border: `1.5px solid ${dmDirty ? '#86efac' : '#64748b'}`,
+                }}
+                onClick={handleDmInspectSave}
+              >
+                Guardar y sincronizar
+              </button>
+              <button
+                type="button"
+                className="btn-action clickable"
+                style={{ padding: '4px 10px', fontSize: '0.74rem', background: '#7f1d1d', color: '#fff' }}
+                onClick={handleDmInspectClose}
+              >
+                Cerrar ✕
+              </button>
+            </div>
+          </div>
+          {dmInspectMode.allPlayers.length > 1 && (
+            <div style={{ display: 'flex', gap: '4px', overflowX: 'auto' }}>
+              {dmInspectMode.allPlayers.map((pl) => {
+                const active = pl.peerId === dmInspectMode.peerId;
+                return (
+                  <button
+                    key={pl.peerId}
+                    type="button"
+                    className="btn-action clickable btn-small"
+                    onClick={() => {
+                      if (active) return;
+                      if (dmDirty) {
+                        setDialog({
+                          title: 'CAMBIOS SIN GUARDAR',
+                          message: 'Tienes cambios sin guardar en esta ficha. ¿Cambiar de personaje y descartar?',
+                          mode: 'confirm',
+                          onConfirm: () => dmInspectMode.onSelectPlayer(pl.peerId),
+                        });
+                        return;
+                      }
+                      dmInspectMode.onSelectPlayer(pl.peerId);
+                    }}
+                    style={{
+                      fontSize: '0.72rem',
+                      padding: '2px 8px',
+                      whiteSpace: 'nowrap',
+                      background: active ? '#00ff88' : '#1e293b',
+                      color: active ? '#000' : '#f8fafc',
+                      border: `1px solid ${active ? '#00ff88' : '#475569'}`,
+                    }}
+                  >
+                    {pl.name} (Nv.{pl.level})
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
 
       <div className={`sheet ${edition === '2026' ? 'ose-book-page' : ''}`} id="main-sheet">
         {edition === '2026' && (
@@ -3646,7 +4080,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                 {!effectiveCombatActive
                   ? hasEscapedScene
                     ? 'HAS HUIDO · ESCENA DE COMBATE'
-                    : combatants.some((c) => !c.isPc && c.isDead)
+                    : combatants.some((c) => !c.isPc && !c.isNpcAlly && c.isDead)
                       ? 'COMBATE FINALIZADO · ESCENA'
                       : 'ESCENA DEL ÁRBITRO'
                   : `COMBATE · ASALTO ${roundNumber} (${
@@ -3834,7 +4268,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                 {!effectiveCombatActive
                   ? hasEscapedScene
                     ? 'HUIDA'
-                    : combatants.some((c) => !c.isPc && c.isDead)
+                    : combatants.some((c) => !c.isPc && !c.isNpcAlly && c.isDead)
                       ? 'FIN DE COMBATE'
                       : 'ESCENA'
                   : combatPhase === 'declaration'
@@ -3853,18 +4287,20 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                     ? 'Has escapado de la escena'
                     : 'Mueve tu ficha libremente · Toca un cadáver cercano o botín (◆) para saquear'
                   : myCombatant
-                    ? `Mov. restante: ${myCombatant.movementRemaining}’ / ${
+                    ? `Mov. restante: ${declaredIntent?.type === 'spell' || myCombatant.plannedAction?.type === 'spell' ? 0 : myCombatant.movementRemaining}’ / ${
                         declaredIntent?.type === 'flee' || myCombatant.plannedAction?.type === 'flee'
                           ? getCombatantExplorationSpeed(myCombatant)
                           : declaredIntent?.type === 'retreat' || myCombatant.plannedAction?.type === 'retreat'
                             ? Math.floor(myCombatant.movementTotal / 2)
                             : myCombatant.speedFeet
                       }’${
-                        declaredIntent?.type === 'flee' || myCombatant.plannedAction?.type === 'flee'
-                          ? ' (exploración · huida)'
-                          : declaredIntent?.type === 'retreat' || myCombatant.plannedAction?.type === 'retreat'
-                            ? ' (½ retirada)'
-                            : ''
+                        declaredIntent?.type === 'spell' || myCombatant.plannedAction?.type === 'spell'
+                          ? ' (conjuro · sin mov.)'
+                          : declaredIntent?.type === 'flee' || myCombatant.plannedAction?.type === 'flee'
+                            ? ' (exploración · huida)'
+                            : declaredIntent?.type === 'retreat' || myCombatant.plannedAction?.type === 'retreat'
+                              ? ' (½ retirada)'
+                              : ''
                       }`
                     : 'Observando'}
               </span>
@@ -3879,9 +4315,11 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                     ? '#856404'
                     : hasConfirmedTurn
                       ? '#2e7d32'
-                      : isMySideTurn
-                        ? '#0056b3'
-                        : '#555',
+                      : isMySideTurn && declaredIntent?.type === 'spell'
+                        ? '#6b21a8'
+                        : isMySideTurn
+                          ? '#0056b3'
+                          : '#555',
               }}
             >
               {!effectiveCombatActive
@@ -3890,26 +4328,46 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                   : 'ESCENA · MOVIMIENTO LIBRE — Acércate a distancia cuerpo a cuerpo para saquear cadáveres o recoger botín (◆)'
                 : combatPhase === 'declaration'
                   ? declaredIntent
-                    ? `INTENCIÓN DECLARADA: ${declaredIntent.type === 'attack' ? 'ATAQUE' : declaredIntent.type === 'spell' ? 'CONJURO' : declaredIntent.type === 'retreat' ? 'RETIRADA' : declaredIntent.type === 'flee' ? 'HUIDA' : 'EXPULSAR MUERTOS'}${declaredIntent.spellName ? ` (${declaredIntent.spellName}${declaredIntent.targetName ? ` → ${declaredIntent.targetName}` : ''})` : ''}${isAutoDeclaredAction ? ' [Automático tras iniciativa]' : ' — Esperando Iniciativa'}`
+                    ? `INTENCIÓN DECLARADA: ${declaredIntent.type === 'attack' ? 'ATAQUE' : declaredIntent.type === 'spell' ? 'CONJURO' : declaredIntent.type === 'retreat' ? 'RETIRADA' : declaredIntent.type === 'flee' ? 'HUIDA' : 'EXPULSAR MUERTOS'}${declaredIntent.spellName ? ` (${declaredIntent.spellName}${declaredIntent.targetName ? ` → ${declaredIntent.targetName}` : ''})` : ''}${declaredIntent.type === 'spell' ? ' (sin movimiento · esperando iniciativa)' : isAutoDeclaredAction ? ' [Automático tras iniciativa]' : ' — Esperando Iniciativa'}`
                     : 'DECLARA TU INTENCIÓN PARA ESTE ASALTO'
                   : isAutoDeclaredAction
-                    ? declaredIntent?.type === 'turn_undead'
-                      ? 'ACCIÓN AUTOMÁTICA: EXPULSAR NO MUERTOS — RESOLVIENDO'
-                      : `ACCIÓN AUTOMÁTICA: ${declaredIntent?.spellName || 'CONJURO'}${declaredIntent?.targetName ? ` → ${declaredIntent.targetName}` : ''} — RESOLVIENDO`
+                    ? 'ACCIÓN AUTOMÁTICA: EXPULSAR NO MUERTOS — RESOLVIENDO'
                     : hasConfirmedTurn
                       ? roundIsSimultaneous
                         ? 'TURNO CONFIRMADO — SE RESOLVERÁ JUNTO A LOS ENEMIGOS DE UNA VEZ'
                         : 'TURNO CONFIRMADO — ESPERANDO AL RESTO DEL GRUPO'
                       : isMySideTurn
-                        ? plannedTacticalAction
-                          ? `PLAN: ${plannedTacticalAction.weaponName || plannedTacticalAction.spellName || plannedTacticalAction.type}${plannedTacticalAction.targetName ? ` → ${plannedTacticalAction.targetName}` : ''}`
-                          : declaredIntent?.type === 'retreat' || declaredIntent?.type === 'flee'
-                            ? 'MUÉVETE EN LAS CELDAS AZULES Y PULSA «CONFIRMAR TURNO»'
-                            : roundIsSimultaneous
-                              ? 'ASALTO SIMULTÁNEO: MUÉVETE Y ELIGE TU ACCIÓN (SE RESUELVE TODO JUNTO)'
-                              : 'TU TURNO: MUÉVETE EN LAS CELDAS AZULES Y TOCA UN ENEMIGO'
+                        ? declaredIntent?.type === 'spell' && declaredIntent.spellName
+                          ? (() => {
+                              const req = getSpellTargetRequirement(declaredIntent.spellName);
+                              if (req !== 'none' && !plannedTacticalAction?.targetId) {
+                                return `CONJURO «${declaredIntent.spellName}» (SIN MOVIMIENTO) — ELIGE UN OBJETIVO PARA LANZARLO`;
+                              }
+                              return `CONJURO «${declaredIntent.spellName}»${plannedTacticalAction?.targetName ? ` → ${plannedTacticalAction.targetName}` : ''} (SIN MOVIMIENTO) — PULSA «CONFIRMAR»`;
+                            })()
+                          : plannedTacticalAction
+                            ? `PLAN: ${plannedTacticalAction.weaponName || plannedTacticalAction.spellName || plannedTacticalAction.type}${plannedTacticalAction.targetName ? ` → ${plannedTacticalAction.targetName}` : ''}`
+                            : declaredIntent?.type === 'retreat' || declaredIntent?.type === 'flee'
+                              ? 'MUÉVETE EN LAS CELDAS AZULES Y PULSA «CONFIRMAR TURNO»'
+                              : roundIsSimultaneous
+                                ? 'ASALTO SIMULTÁNEO: MUÉVETE Y ELIGE TU ACCIÓN (SE RESUELVE TODO JUNTO)'
+                                : 'TU TURNO: MUÉVETE EN LAS CELDAS AZULES Y TOCA UN ENEMIGO'
                         : 'ESPERANDO ACCIÓN DE LOS ENEMIGOS'}
             </div>
+
+            {manualAoeSpell && (
+              <div className="flex justify-between align-center" style={{ background: '#0369a1', color: '#fff', padding: '4px 10px', fontSize: '0.75rem', fontWeight: 'bold' }}>
+                <span>Vista previa de área: {manualAoeSpell}</span>
+                <button
+                  type="button"
+                  className="btn-action"
+                  style={{ background: '#fff', color: '#0369a1', fontSize: '0.7rem', padding: '2px 8px' }}
+                  onClick={() => setManualAoeSpell(null)}
+                >
+                  Ocultar área ✕
+                </button>
+              </div>
+            )}
 
             <BattlemapCanvas
               role="player"
@@ -3926,9 +4384,10 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
               canMove={(effectiveCombatActive && canMoveNow) || canMoveFreelyOutOfCombat}
               snippet={snippet}
               combatActive={effectiveCombatActive}
+              aoePreview={playerAoePreview}
               onSelectToken={handleSelectTarget}
               onMoveToken={(id, newX, newY) => {
-                if (!effectiveCombatActive && !canMoveFreelyOutOfCombat) return;
+                if (effectiveCombatActive ? !canMoveNow : !canMoveFreelyOutOfCombat) return;
                 if (myCombatant && id !== myCombatant.id && id !== `pc_${myPeerId}`) return;
                 sendToHost({ type: 'TACTICAL_MOVE', payload: { x: newX, y: newY, charName: char.name } });
               }}
@@ -4025,6 +4484,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
         )}
 
         {/* HEADER */}
+        {!isDmInspect && (
         <div className="flex justify-between align-center mb-4 hide-in-combat flex-wrap gap-4">
           <button type="button" className="btn-action" style={{ background: '#444', fontSize: '0.72rem' }} onClick={onExitToHub}>
             ← Menú Roles
@@ -4072,6 +4532,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
             </span>
           </div>
         </div>
+        )}
 
         <div className="title-logo hide-in-combat">OLD-SCHOOL ESSENTIALS</div>
         <div className="subtitle-logo hide-in-combat" id="sheet-subtitle">
@@ -4403,7 +4864,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                       className="trait-badge clickable"
                       style={{ background: eff.type === 'debuff' ? '#880000' : '#0056b3', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
                       onClick={() => setChar((p) => ({ ...p, activeEffects: p.activeEffects.filter((x) => x.id !== eff.id) }))}
-                      title="Pulsa para quitar efecto"
+                      title={eff.note ? `${eff.note} · Pulsa para quitar` : 'Pulsa para quitar efecto'}
                     >
                       {formatActiveEffectBadge(eff)} ✕
                     </span>
@@ -5194,32 +5655,38 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                     const isGearEquipped = isEquippedArmor || isEquippedShield || isEquippedMelee || isEquippedMissile;
                     return (
                       <div className="item-row" key={item.id}>
-                        {lightVisible && (
-                          <div className="flex align-center gap-2 flex-shrink-0">
-                            <label className="magic-switch" title={torch ? 'Encender / Apagar antorcha' : 'Encender / Apagar linterna'}>
-                              <input
-                                type="checkbox"
-                                checked={torch ? char.torchActive : char.lanternActive}
-                                onChange={() => toggleLightSource(torch ? 'torch' : 'lantern')}
-                              />
-                              <span className="magic-slider" />
-                            </label>
-                            <span
-                              className="trait-badge"
-                              style={{
-                                margin: 0,
-                                fontSize: '0.72rem',
-                                background: (torch ? char.torchActive : char.lanternActive) ? '#000' : '#666',
-                                padding: '2px 5px',
-                                cursor: 'pointer',
-                              }}
-                              title="Pulsa para recargar"
-                              onClick={() => refillLightSource(torch ? 'torch' : 'lantern')}
-                            >
-                              {torch ? `${char.torchTurns}/6T` : `${char.lanternTurns}/24T`} ↺
-                            </span>
-                          </div>
-                        )}
+                        {lightVisible && (() => {
+                          const lCounts = getLightInventoryCounts(char.equipment);
+                          const badgeTitle = torch
+                            ? `Quedan ${lCounts.torchCount} antorcha(s). Pulsa para preparar nueva (6T).`
+                            : `Aceite en mochila: ${lCounts.oilCount} frasco(s). Pulsa para consumir 1 frasco y rellenar (24T).`;
+                          return (
+                            <div className="flex align-center gap-2 flex-shrink-0">
+                              <label className="magic-switch" title={torch ? 'Encender / Apagar antorcha' : 'Encender / Apagar linterna'}>
+                                <input
+                                  type="checkbox"
+                                  checked={torch ? char.torchActive : char.lanternActive}
+                                  onChange={() => toggleLightSource(torch ? 'torch' : 'lantern')}
+                                />
+                                <span className="magic-slider" />
+                              </label>
+                              <span
+                                className="trait-badge"
+                                style={{
+                                  margin: 0,
+                                  fontSize: '0.72rem',
+                                  background: (torch ? char.torchActive : char.lanternActive) ? '#000' : '#666',
+                                  padding: '2px 5px',
+                                  cursor: 'pointer',
+                                }}
+                                title={badgeTitle}
+                                onClick={() => refillLightSource(torch ? 'torch' : 'lantern')}
+                              >
+                                {torch ? `${char.torchTurns}/6T` : `${char.lanternTurns}/24T`} ↺
+                              </span>
+                            </div>
+                          );
+                        })()}
                         {!lightVisible && scroll && (
                           <div className="flex align-center gap-2 flex-shrink-0">
                             <button
@@ -5276,12 +5743,21 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                         <input
                           type="text"
                           value={item.name}
-                          onChange={(e) =>
-                            setChar((p) => ({
-                              ...p,
-                              equipment: p.equipment.map((x) => (x.id === item.id ? { ...x, name: e.target.value } : x)),
-                            }))
-                          }
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setChar((p) => {
+                              const nextEq = p.equipment.map((x) => (x.id === item.id ? { ...x, name: val } : x));
+                              const san = sanitizeLightState({ ...p, equipment: nextEq });
+                              return {
+                                ...p,
+                                equipment: nextEq,
+                                torchActive: san.torchActive,
+                                torchTurns: san.torchTurns,
+                                lanternActive: san.lanternActive,
+                                lanternTurns: san.lanternTurns,
+                              };
+                            });
+                          }}
                         />
                         <input
                           type="number"
@@ -5306,7 +5782,20 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                         <button
                           type="button"
                           className="btn-delete"
-                          onClick={() => setChar((p) => ({ ...p, equipment: p.equipment.filter((x) => x.id !== item.id) }))}
+                          onClick={() =>
+                            setChar((p) => {
+                              const nextEq = p.equipment.filter((x) => x.id !== item.id);
+                              const san = sanitizeLightState({ ...p, equipment: nextEq });
+                              return {
+                                ...p,
+                                equipment: nextEq,
+                                torchActive: san.torchActive,
+                                torchTurns: san.torchTurns,
+                                lanternActive: san.lanternActive,
+                                lanternTurns: san.lanternTurns,
+                              };
+                            })
+                          }
                         >
                           ✕
                         </button>
@@ -5658,6 +6147,110 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
               </div>
 
               <div className="hide-in-combat">
+                <h2 className="mt-5">Seguidores y Mercenarios</h2>
+                <div className="box-container flex-col gap-5">
+                  {(() => {
+                    const maxRetainers = OSE.gMaxRetainers(effAbilities.car);
+                    const baseLoyalty = OSE.gRetainerLoyalty(effAbilities.car);
+                    const allAllies = combatants.filter((c) => Boolean(c.isNpcAlly) && !c.hasFled);
+                    const isUnderMyCommand = (a: Combatant) =>
+                      Boolean(
+                        (a.allyMeta?.patronPeerId && myPeerId && a.allyMeta.patronPeerId === myPeerId) ||
+                          (a.allyMeta?.patronName && char.name && a.allyMeta.patronName === char.name)
+                      );
+                    const myRetainers = allAllies.filter((a) => isUnderMyCommand(a) && (a.allyMeta?.kind === 'retainer' || a.isRetainer));
+                    const myMercenaries = allAllies.filter((a) => isUnderMyCommand(a) && !(a.allyMeta?.kind === 'retainer' || a.isRetainer));
+                    const sortedAllies = [...allAllies].sort((a, b) => Number(isUnderMyCommand(b)) - Number(isUnderMyCommand(a)));
+
+                    return (
+                      <>
+                        <div className="flex justify-between align-center flex-wrap gap-4 border-bottom pb-2" style={{ fontSize: '0.78rem' }}>
+                          <span style={{ fontVariantNumeric: 'tabular-nums' }}>
+                            <strong>Cupo CAR {effAbilities.car}:</strong> {myRetainers.length}/{maxRetainers} Seguidores · <strong>Lealtad base:</strong> {baseLoyalty}
+                          </span>
+                          <span className="text-muted" style={{ fontVariantNumeric: 'tabular-nums' }}>
+                            Mercenarios a tus órdenes: <strong>{myMercenaries.length}</strong> (sin límite CAR)
+                          </span>
+                        </div>
+                        {sortedAllies.length === 0 ? (
+                          <div className="italic text-muted" style={{ fontSize: '0.78rem' }}>
+                            Sin seguidores ni mercenarios activos en la mesa. Solo el Árbitro los crea, mueve y dirige en combate.
+                          </div>
+                        ) : (
+                          <div className="flex-col gap-4">
+                            {sortedAllies.map((a) => {
+                              const isMine = isUnderMyCommand(a);
+                              const isRet = Boolean(a.allyMeta?.kind === 'retainer' || a.isRetainer);
+                              const showHp = playerHpVisibility === 'party' || isMine;
+                              const acDisp = char.acSystem === 'asc' ? a.ac : 19 - a.ac;
+                              const fallen = a.isDead || a.hp <= 0;
+                              return (
+                                <div
+                                  key={a.id}
+                                  className="border padding-6"
+                                  style={{
+                                    background: fallen ? '#fef2f2' : isMine ? '#eff6ff' : '#f8fafc',
+                                    borderColor: fallen ? '#fca5a5' : isMine ? '#93c5fd' : '#cbd5e1',
+                                    fontSize: '0.78rem',
+                                  }}
+                                >
+                                  <div className="flex justify-between align-center flex-wrap gap-4">
+                                    <div className="flex align-center gap-4 flex-wrap">
+                                      <strong>{a.name}</strong>
+                                      <span
+                                        style={{
+                                          fontSize: '0.68rem',
+                                          fontWeight: 'bold',
+                                          padding: '1px 5px',
+                                          background: isRet ? '#1e3a8a' : '#475569',
+                                          color: '#fff',
+                                        }}
+                                      >
+                                        {isRet ? `SEGUIDOR · Nv.${a.allyMeta?.level ?? 1}` : 'MERCENARIO'}
+                                      </span>
+                                      {a.allyMeta?.archetype && (
+                                        <span className="text-muted">{a.allyMeta.archetype}</span>
+                                      )}
+                                    </div>
+                                    <span
+                                      style={{
+                                        fontSize: '0.72rem',
+                                        fontWeight: 'bold',
+                                        color: fallen ? '#b91c1c' : isMine ? '#1d4ed8' : '#475569',
+                                      }}
+                                    >
+                                      {fallen ? 'ABATIDO' : a.isFleeing ? 'HUYENDO' : isMine ? 'A tus órdenes' : `Órdenes: ${a.allyMeta?.patronName || 'Grupo'}`}
+                                    </span>
+                                  </div>
+                                  <div className="mt-1" style={{ fontVariantNumeric: 'tabular-nums', color: '#1e293b' }}>
+                                    CA {acDisp} · PG {showHp ? `${a.hp}/${a.maxHp}` : '—'} · MV {a.speedFeet}’ · {isRet ? 'Lealtad' : 'Moral'} {a.morale}
+                                    {a.attacks.length > 0 && ` · Atq: ${a.attacks.map((x) => `${x.name} (${x.dmg})`).join(', ')}`}
+                                  </div>
+                                  {(a.allyMeta?.wageDesc || a.allyMeta?.notes) && (
+                                    <div className="text-muted mt-1" style={{ fontSize: '0.72rem' }}>
+                                      {a.allyMeta?.wageDesc && (
+                                        <span>
+                                          Trato: {a.allyMeta.wageDesc}
+                                          {isRet && (a.allyMeta.xpEarned || 0) > 0 ? ` · ${a.allyMeta.xpEarned} PX` : ''}
+                                        </span>
+                                      )}
+                                      {a.allyMeta?.wageDesc && a.allyMeta?.notes ? ' · ' : ''}
+                                      {a.allyMeta?.notes && <span>{a.allyMeta.notes}</span>}
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })}
+                            <div className="italic text-muted" style={{ fontSize: '0.72rem' }}>
+                              Solo el Árbitro puede gestionar, mover o dirigir a seguidores y mercenarios.
+                            </div>
+                          </div>
+                        )}
+                      </>
+                    );
+                  })()}
+                </div>
+
                 <h2 className="mt-5">Otras Notas y Aventuras</h2>
                 <div className="box-container">
                   <textarea
@@ -5768,7 +6361,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
           )}
       {/* BOTÓN FLOTANTE IZQUIERDO HEXAGONAL D20: CONFIRMAR TURNO / DECLARAR EN COMBATE (JUGADOR) */}
       {effectiveCombatActive && (() => {
-        const allEnemiesDown = combatants.filter((c) => !c.isPc && c.hp > 0 && !c.isDead && !c.isFleeing && !c.hasFled).length === 0 && combatants.some((c) => !c.isPc);
+        const allEnemiesDown = combatants.filter((c) => !c.isPc && !c.isNpcAlly && c.hp > 0 && !c.isDead && !c.isFleeing && !c.hasFled).length === 0 && combatants.some((c) => !c.isPc && !c.isNpcAlly);
         return (
           <div className="fab-left-container" id="player-fab-left-container">
             {combatPhase === 'declaration' && (
@@ -5812,7 +6405,11 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                         if (simActive || (isConnected && clientRef.current)) {
                           sendToHost({ type: 'PLAYER_CANCEL_TURN', payload: {} });
                         }
-                        setPlannedTacticalAction(null);
+                        if (declaredIntent?.type === 'spell' && declaredIntent.spellName) {
+                          setPlannedTacticalAction({ type: 'spell', spellName: declaredIntent.spellName });
+                        } else {
+                          setPlannedTacticalAction(null);
+                        }
                         setSelectedTargetId(null);
                         setHasConfirmedTurn(false);
                       }}
@@ -5829,7 +6426,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                   </>
                 ) : isMySideTurn ? (
                   <>
-                    {plannedTacticalAction && (
+                    {plannedTacticalAction && declaredIntent?.type !== 'spell' && (
                       <button
                         type="button"
                         className="fab-secondary-pill fab-secondary-pill--danger"
@@ -5845,11 +6442,34 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                         ✕ Anular
                       </button>
                     )}
+                    {declaredIntent?.type === 'spell' && declaredIntent.spellName && getSpellTargetRequirement(declaredIntent.spellName) !== 'none' && (
+                      <button
+                        type="button"
+                        className="fab-secondary-pill"
+                        style={{ background: '#6b21a8', color: '#fff', borderColor: '#3b0764' }}
+                        onClick={() => {
+                          const req = getSpellTargetRequirement(declaredIntent.spellName!);
+                          if (req !== 'none') {
+                            setPendingDeclSpell({ spellName: declaredIntent.spellName!, targetMode: req });
+                            setShowPrepSpellModal(true);
+                          }
+                        }}
+                        title="Elegir o cambiar objetivo del conjuro"
+                      >
+                        {plannedTacticalAction?.targetId ? 'Cambiar obj.' : 'Elegir obj.'}
+                      </button>
+                    )}
                     <HexD20Button
                       id="fab-player-confirm-turn"
-                      tone="pcs"
+                      tone={declaredIntent?.type === 'spell' ? 'simultaneous' : 'pcs'}
                       label="CONFIRMAR"
-                      sublabel={plannedTacticalAction?.targetName ? plannedTacticalAction.targetName.slice(0, 10) : 'Turno'}
+                      sublabel={
+                        plannedTacticalAction?.targetName
+                          ? plannedTacticalAction.targetName.slice(0, 10)
+                          : declaredIntent?.type === 'spell'
+                            ? (declaredIntent.spellName || 'Conjuro').slice(0, 10)
+                            : 'Turno'
+                      }
                       onClick={confirmTacticalTurn}
                       title="Confirmar tu turno en este asalto"
                     />
@@ -5876,6 +6496,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
       })()}
 
       {/* FAB */}
+      {!isDmInspect && (
       <div className="fab-container">
         {canShowReopenBanner && (
           <button
@@ -5914,6 +6535,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
           </button>
         )}
       </div>
+      )}
 
       {/* MODALES DEL JUGADOR */}
       {showConnectModal && (
@@ -6060,24 +6682,44 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
               {pendingDeclSpell ? (
                 <>
                   <p className="italic text-muted" style={{ fontSize: '0.82rem', margin: '0 0 8px 0' }}>
-                    Declara el objetivo ahora; tras la iniciativa se lanzará automáticamente.
+                    Elige el objetivo de «{pendingDeclSpell.spellName}» (sin movimiento en este asalto).
                   </p>
                   {combatants
                     .filter((c) => {
-                      if (c.isDead || c.hp <= 0) return false;
-                      return pendingDeclSpell.targetMode === 'ally'
-                        ? c.isPc || Boolean(c.isNpcAlly)
-                        : !c.isPc && !c.isNpcAlly;
+                      if (c.isDead || c.hasFled || c.hp <= 0) return false;
+                      if (!c.isPc && !c.isNpcAlly && !c.isRevealed) return false;
+                      if (pendingDeclSpell.targetMode === 'ally') return c.isPc || Boolean(c.isNpcAlly);
+                      if (pendingDeclSpell.targetMode === 'any') return true;
+                      return !c.isPc && !c.isNpcAlly;
                     })
                     .map((t) => (
                       <div
                         key={t.id}
                         className="modal-spell-item"
-                        onClick={() => commitDeclaredSpell(pendingDeclSpell.spellName, { id: t.id, name: t.name })}
+                        onClick={() => {
+                          if (combatPhase === 'declaration') {
+                            commitDeclaredSpell(pendingDeclSpell.spellName, { id: t.id, name: t.name });
+                            return;
+                          }
+                          const nextAction: PlannedAction = {
+                            type: 'spell',
+                            spellName: pendingDeclSpell.spellName,
+                            targetId: t.id,
+                            targetName: t.name,
+                            targetLockedAt: Date.now(),
+                          };
+                          setPlannedTacticalAction(nextAction);
+                          setSelectedTargetId(t.id);
+                          setPendingDeclSpell(null);
+                          setShowPrepSpellModal(false);
+                          if (simActive || clientRef.current) {
+                            sendToHost({ type: 'TACTICAL_TARGET_PREVIEW', payload: { action: nextAction } });
+                          }
+                        }}
                       >
                         <span>
-                          <b>{t.name}</b>
-                          {t.isPc && (playerHpVisibility === 'party' || (myCombatant && t.id === myCombatant.id) || t.name === char.name)
+                          <b>{t.name}{myCombatant && t.id === myCombatant.id ? ' (Tú)' : ''}</b>
+                          {(t.isPc || t.isNpcAlly) && (playerHpVisibility === 'party' || (myCombatant && t.id === myCombatant.id) || t.name === char.name)
                             ? ` (${t.hp}/${t.maxHp} PG)`
                             : ''}
                         </span>
@@ -6086,14 +6728,16 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                         </span>
                       </div>
                     ))}
-                  <button
-                    type="button"
-                    className="btn-action"
-                    style={{ width: '100%', justifyContent: 'center', marginTop: '8px', background: '#555' }}
-                    onClick={() => setPendingDeclSpell(null)}
-                  >
-                    ← Volver a conjuros
-                  </button>
+                  {combatPhase === 'declaration' && (
+                    <button
+                      type="button"
+                      className="btn-action"
+                      style={{ width: '100%', justifyContent: 'center', marginTop: '8px', background: '#555' }}
+                      onClick={() => setPendingDeclSpell(null)}
+                    >
+                      ← Volver a conjuros
+                    </button>
+                  )}
                 </>
               ) : char.spells.filter((s) => !s.spent).length === 0 ? (
                 <div className="italic text-muted">No tienes conjuros memorizados sin gastar.</div>
@@ -6252,6 +6896,29 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                 <strong>Duración:</strong> {spellInfoModal.d}
               </div>
               <div style={{ lineHeight: 1.5, fontSize: '0.95rem', whiteSpace: 'pre-wrap' }}>{spellInfoModal.x}</div>
+              {(() => {
+                const spSpec = classifySpellSaveAndAoe(spellInfoModal.n, char.level || 1, edition);
+                if (!spSpec?.aoe) return null;
+                const isShowing = manualAoeSpell === spellInfoModal.n;
+                return (
+                  <div className="flex justify-between align-center gap-4" style={{ marginTop: '12px', paddingTop: '8px', borderTop: '1px solid #cbd5e1' }}>
+                    <span style={{ fontSize: '0.78rem', color: '#0369a1', fontWeight: 'bold' }}>
+                      Área: {formatAoeMeasure(spSpec.aoe)}
+                    </span>
+                    <button
+                      type="button"
+                      className="btn-action"
+                      style={{ background: isShowing ? '#b91c1c' : '#0284c7', color: '#fff', fontSize: '0.75rem', padding: '5px 10px' }}
+                      onClick={() => {
+                        setManualAoeSpell(isShowing ? null : spellInfoModal.n);
+                        setSpellInfoModal(null);
+                      }}
+                    >
+                      {isShowing ? 'Ocultar área' : 'Ver área en mapa'}
+                    </button>
+                  </div>
+                );
+              })()}
             </div>
           </div>
         </div>
@@ -6404,22 +7071,23 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                 ✕
               </button>
             </div>
-            <div className="modal-body" style={{ padding: '15px', gap: '8px' }}>
-              {[
-                { name: 'Bendición', ac: 0, atk: 1, dmg: 1, save: 0, type: 'buff' as const, duration: 6, label: '+1 Atq / +1 Daño (6T)' },
-                { name: 'Infortunio', ac: 0, atk: -1, dmg: -1, save: 0, type: 'debuff' as const, duration: 6, label: '-1 Atq / -1 Daño (6T)' },
-                { name: 'Prot. contra el mal', ac: 1, atk: 0, dmg: 0, save: 1, type: 'buff' as const, duration: 6, label: '+1 CA / +1 TS (6T)' },
-                { name: 'Escudo', ac: 0, atk: 0, dmg: 0, save: 0, type: 'buff' as const, duration: 2, label: 'CA mín 15 [4] (2T)' },
-              ].map((pr) => (
+            <div className="modal-body" style={{ padding: '15px', gap: '8px', maxHeight: '75vh', overflowY: 'auto' }}>
+              {SPELL_EFFECT_PRESETS.map((pr) => (
                 <button
                   key={pr.name}
                   type="button"
                   className="btn-action clickable"
-                  style={{ justifyContent: 'space-between', padding: '6px 10px', background: pr.type === 'debuff' ? '#880000' : '#0056b3' }}
+                  style={{ justifyContent: 'space-between', padding: '6px 10px', background: pr.type === 'debuff' ? '#880000' : '#0056b3', fontSize: '0.78rem' }}
+                  title={pr.note || pr.label}
                   onClick={() => {
+                    const { label: _lbl, ...effBase } = pr;
+                    void _lbl;
                     setChar((p) => ({
                       ...p,
-                      activeEffects: [...p.activeEffects, { id: `eff_${Date.now()}`, ...pr, unit: 'turns' }],
+                      activeEffects: [
+                        ...p.activeEffects.filter((e) => e.name.toLowerCase() !== effBase.name.toLowerCase()),
+                        { id: `eff_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, ...effBase },
+                      ],
                     }));
                     setShowAddEffectModal(false);
                   }}
@@ -6450,7 +7118,11 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                     <input type="number" className="dm-input" value={customEff.dmg} onChange={(e) => setCustomEff((p) => ({ ...p, dmg: parseInt(e.target.value, 10) || 0 }))} />
                   </label>
                   <label>
-                    <span style={{ fontSize: '0.72rem' }}>Duración (0=Perm):</span>
+                    <span style={{ fontSize: '0.72rem' }}>Mod. TS:</span>
+                    <input type="number" className="dm-input" value={customEff.save} onChange={(e) => setCustomEff((p) => ({ ...p, save: parseInt(e.target.value, 10) || 0 }))} />
+                  </label>
+                  <label style={{ gridColumn: '1 / -1' }}>
+                    <span style={{ fontSize: '0.72rem' }}>Duración en turnos (0 = Perm):</span>
                     <input type="number" className="dm-input" value={customEff.duration} onChange={(e) => setCustomEff((p) => ({ ...p, duration: parseInt(e.target.value, 10) || 0 }))} />
                   </label>
                 </div>
@@ -6471,7 +7143,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                           atk: customEff.atk,
                           dmg: customEff.dmg,
                           save: customEff.save,
-                          type: customEff.atk < 0 || customEff.ac < 0 ? 'debuff' : 'buff',
+                          type: customEff.atk < 0 || customEff.ac < 0 || customEff.dmg < 0 || customEff.save < 0 ? 'debuff' : 'buff',
                           duration: customEff.duration > 0 ? customEff.duration : null,
                           unit: 'turns',
                         },
@@ -6771,21 +7443,24 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                 })}
               </div>
               <div style={{ fontSize: '0.8rem', textAlign: 'left', padding: '4px 6px', border: '1px solid #ccc', background: '#fff' }}>
-                {char.torchActive || char.lanternActive ? (
-                  <>
-                    <b>LUCES ENCENDIDAS:</b>{' '}
-                    {[
-                      char.torchActive ? `Antorcha: ${char.torchTurns}/6 T` : null,
-                      char.lanternActive ? `Linterna: ${char.lanternTurns}/24 T` : null,
-                    ]
-                      .filter(Boolean)
-                      .join(' | ')}
-                  </>
-                ) : (
-                  <>
-                    <b>LUCES:</b> Todas apagadas
-                  </>
-                )}
+                {(() => {
+                  const san = sanitizeLightState(char);
+                  const magicLights = char.activeEffects.filter((e) => isMagicLightEffectName(e.name));
+                  const entries = [
+                    san.torchActive ? `Antorcha: ${san.torchTurns}/6 T` : null,
+                    san.lanternActive ? `Linterna: ${san.lanternTurns}/24 T` : null,
+                    ...magicLights.map((e) => `${e.name}${e.duration !== null && e.duration !== undefined ? ` (${e.duration} T)` : ' (perm.)'}`),
+                  ].filter(Boolean);
+                  return entries.length > 0 ? (
+                    <>
+                      <b>LUCES ENCENDIDAS:</b> {entries.join(' | ')}
+                    </>
+                  ) : (
+                    <>
+                      <b>LUCES:</b> Todas apagadas
+                    </>
+                  );
+                })()}
               </div>
               {char.activeEffects.some((e) => e.duration !== null && e.duration > 0) && (
                 <div style={{ fontSize: '0.8rem', textAlign: 'left', padding: '4px 6px', border: '1px solid #ccc', background: '#fff' }}>
@@ -6853,11 +7528,22 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                     onClick={() => {
                       const item = char.equipment[transferItemIdx];
                       if (!item || !transferTarget) return;
-                      clientRef.current?.send({
+                      sendToHost({
                         type: 'TRANSFER_ITEM',
                         payload: { targetPeerId: transferTarget, itemName: item.name, weight: item.weight },
                       });
-                      setChar((p) => ({ ...p, equipment: p.equipment.filter((_, idx) => idx !== transferItemIdx) }));
+                      setChar((p) => {
+                        const nextEq = p.equipment.filter((_, idx) => idx !== transferItemIdx);
+                        const san = sanitizeLightState({ ...p, equipment: nextEq });
+                        return {
+                          ...p,
+                          equipment: nextEq,
+                          torchActive: san.torchActive,
+                          torchTurns: san.torchTurns,
+                          lanternActive: san.lanternActive,
+                          lanternTurns: san.lanternTurns,
+                        };
+                      });
                       setShowTransferModal(false);
                     }}
                   >
@@ -6893,7 +7579,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                   onClick={() => {
                     const avail = char.coins[transferCoinType] || 0;
                     if (!transferTarget || transferCoins <= 0 || transferCoins > avail) return;
-                    clientRef.current?.send({
+                    sendToHost({
                       type: 'TRANSFER_ITEM',
                       payload: { targetPeerId: transferTarget, amountCoins: transferCoins, coinType: transferCoinType },
                     });

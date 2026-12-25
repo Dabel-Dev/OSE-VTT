@@ -14,6 +14,7 @@ import type {
   RaceId,
   RuleEdition,
   SpellDefinition,
+  SpellEntry,
 } from '../types/ose';
 import {
   OSE_2026_CLASSES,
@@ -763,8 +764,259 @@ export function isLanternItem(name: string): boolean {
   return /\blinternas?\b/i.test((name || '').trim());
 }
 
+export function isOilFlaskItem(name: string): boolean {
+  const clean = (name || '').trim();
+  if (!clean || isLanternItem(clean) || /\bl[aá]mparas?\b/i.test(clean)) return false;
+  return /\baceite\b/i.test(clean);
+}
+
 export function isLightSourceItem(name: string): boolean {
   return isTorchItem(name) || isLanternItem(name);
+}
+
+function getStackItemQty(item: EquipmentItem): number {
+  const val = (item.name || '').trim();
+  const suffixMatch = val.match(/\(x(\d+)\)$|x\s*(\d+)$/i);
+  if (suffixMatch) {
+    return Math.max(1, parseInt(suffixMatch[1] || suffixMatch[2], 10) || 1);
+  }
+  const leadMatch = val.match(/^(\d+)\s+/);
+  if (leadMatch) {
+    const n = parseInt(leadMatch[1], 10);
+    if (n > 0) return n;
+  }
+  return Math.max(1, Number(item.qty) || 1);
+}
+
+function deductFirstMatchingStack(
+  equipment: EquipmentItem[],
+  predicate: (name: string) => boolean,
+  qty = 1
+): { next: EquipmentItem[]; deducted: number } {
+  let remaining = Math.max(0, qty);
+  let deducted = 0;
+  const next: EquipmentItem[] = [];
+
+  for (const item of equipment) {
+    if (remaining <= 0 || !predicate(item.name)) {
+      next.push(item);
+      continue;
+    }
+    const val = (item.name || '').trim();
+    const curQty = getStackItemQty(item);
+    const used = Math.min(curQty, remaining);
+    remaining -= used;
+    deducted += used;
+
+    if (curQty > used) {
+      const newQty = curQty - used;
+      const unitWeight = curQty > 0 ? (Number(item.weight) || 0) / curQty : 0;
+      const hasSuffix = /\(x(\d+)\)$|x\s*(\d+)$/i.test(val);
+      const hasLead = !hasSuffix && /^(\d+)\s+/.test(val);
+      let nextName = val;
+      if (hasSuffix) {
+        const baseName = val.replace(/\(x\d+\)$|x\s*\d+$/i, '').trim();
+        nextName = `${baseName} (x${newQty})`;
+      } else if (hasLead) {
+        nextName = val.replace(/^(\d+)\s+/, `${newQty} `);
+      } else {
+        nextName = `${val} (x${newQty})`;
+      }
+      next.push({
+        ...item,
+        name: nextName,
+        weight: Math.round(unitWeight * newQty),
+        qty: newQty,
+      });
+    }
+  }
+
+  return { next, deducted };
+}
+
+export interface LightInventoryCounts {
+  torchCount: number;
+  lanternCount: number;
+  oilCount: number;
+  hasTorch: boolean;
+  hasLantern: boolean;
+  hasOil: boolean;
+}
+
+export function getLightInventoryCounts(equipment: EquipmentItem[] = []): LightInventoryCounts {
+  let torchCount = 0;
+  let lanternCount = 0;
+  let oilCount = 0;
+  for (const item of equipment) {
+    if (!item?.name) continue;
+    if (isTorchItem(item.name)) torchCount += getStackItemQty(item);
+    if (isLanternItem(item.name)) lanternCount += getStackItemQty(item);
+    if (isOilFlaskItem(item.name)) oilCount += getStackItemQty(item);
+  }
+  return {
+    torchCount,
+    lanternCount,
+    oilCount,
+    hasTorch: torchCount > 0,
+    hasLantern: lanternCount > 0,
+    hasOil: oilCount > 0,
+  };
+}
+
+export function consumeTorchItem(equipment: EquipmentItem[], qty = 1): { next: EquipmentItem[]; deducted: number } {
+  return deductFirstMatchingStack(equipment, isTorchItem, qty);
+}
+
+export function consumeOilFlaskItem(equipment: EquipmentItem[], qty = 1): { next: EquipmentItem[]; deducted: number } {
+  return deductFirstMatchingStack(equipment, isOilFlaskItem, qty);
+}
+
+export function isMagicLightEffectName(effectName: string | undefined | null): boolean {
+  return Boolean(
+    effectName &&
+      /(?:^|\b)(?:luz(?:\s+continua)?|continua\s+luz|antorcha|linterna|luz\s+solar|fuego\s+fe[eé]rico|producir\s+llama)(?:\b|$)/i.test(effectName) &&
+      !/oscuridad/i.test(effectName)
+  );
+}
+
+export function sanitizeLightState(input: {
+  equipment: EquipmentItem[];
+  torchActive?: boolean;
+  torchTurns?: number;
+  lanternActive?: boolean;
+  lanternTurns?: number;
+}): {
+  torchActive: boolean;
+  torchTurns: number;
+  lanternActive: boolean;
+  lanternTurns: number;
+  counts: LightInventoryCounts;
+  changed: boolean;
+} {
+  const counts = getLightInventoryCounts(input.equipment);
+  const rawTorchActive = Boolean(input.torchActive);
+  const rawTorchTurns = Math.max(0, Math.min(6, Number(input.torchTurns) || 0));
+  const rawLanternActive = Boolean(input.lanternActive);
+  const rawLanternTurns = Math.max(0, Math.min(24, Number(input.lanternTurns) || 0));
+
+  const torchTurns = counts.hasTorch ? rawTorchTurns : 0;
+  const torchActive = counts.hasTorch && torchTurns > 0 ? rawTorchActive : false;
+  const lanternTurns = counts.hasLantern ? rawLanternTurns : 0;
+  const lanternActive = counts.hasLantern && lanternTurns > 0 ? rawLanternActive : false;
+
+  const changed =
+    torchActive !== rawTorchActive ||
+    torchTurns !== rawTorchTurns ||
+    lanternActive !== rawLanternActive ||
+    lanternTurns !== rawLanternTurns;
+
+  return { torchActive, torchTurns, lanternActive, lanternTurns, counts, changed };
+}
+
+export function advanceLightResources(input: {
+  equipment: EquipmentItem[];
+  torchActive?: boolean;
+  torchTurns?: number;
+  lanternActive?: boolean;
+  lanternTurns?: number;
+  turns: number;
+  earlyWarning?: boolean;
+  ownerPrefix?: string;
+}): {
+  equipment: EquipmentItem[];
+  torchActive: boolean;
+  torchTurns: number;
+  lanternActive: boolean;
+  lanternTurns: number;
+  alerts: { cls: string; text: string }[];
+  changed: boolean;
+} {
+  const alerts: { cls: string; text: string }[] = [];
+  const label = input.ownerPrefix ? ` de ${input.ownerPrefix}` : '';
+  const sanitized = sanitizeLightState(input);
+  let equipment = input.equipment;
+  let torchActive = sanitized.torchActive;
+  let torchTurns = sanitized.torchTurns;
+  let lanternActive = sanitized.lanternActive;
+  let lanternTurns = sanitized.lanternTurns;
+  let changed = sanitized.changed;
+
+  if (torchActive && torchTurns > 0) {
+    torchTurns = Math.max(0, torchTurns - input.turns);
+    changed = true;
+    if (torchTurns <= 0) {
+      torchActive = false;
+      torchTurns = 0;
+      const consumed = consumeTorchItem(equipment, 1);
+      equipment = consumed.next;
+      const after = getLightInventoryCounts(equipment);
+      alerts.push({
+        cls: 'alert-msg-red',
+        text: after.hasTorch
+          ? `¡La antorcha${label} se ha consumido! (Quedan ${after.torchCount} en equipo).`
+          : `¡La última antorcha${label} se ha consumido!`,
+      });
+    } else if (input.earlyWarning && torchTurns === 1) {
+      alerts.push({
+        cls: 'alert-msg-yellow',
+        text: `La antorcha${label} parpadea (1 turno restante).`,
+      });
+    }
+  }
+
+  if (lanternActive && lanternTurns > 0) {
+    lanternTurns = Math.max(0, lanternTurns - input.turns);
+    changed = true;
+    if (lanternTurns <= 0) {
+      lanternActive = false;
+      lanternTurns = 0;
+      const after = getLightInventoryCounts(equipment);
+      alerts.push({
+        cls: 'alert-msg-red',
+        text: after.hasOil
+          ? `¡La linterna${label} se ha quedado sin aceite! (${after.oilCount} frasco(s) disponible(s) para rellenar).`
+          : `¡La linterna${label} se ha quedado sin aceite y no quedan frascos!`,
+      });
+    } else if (input.earlyWarning && lanternTurns <= 2) {
+      alerts.push({
+        cls: 'alert-msg-yellow',
+        text: `Linterna${label} con poco aceite (${lanternTurns}T).`,
+      });
+    }
+  }
+
+  return { equipment, torchActive, torchTurns, lanternActive, lanternTurns, alerts, changed };
+}
+
+export function playerHasActiveLight(p: {
+  hp?: number;
+  inventory?: { n: string; w: number; equipped?: boolean }[];
+  savedSnapshot?: { equipment?: EquipmentItem[]; activeEffects?: { name: string }[] };
+  effects?: { name: string }[];
+  torchActive?: boolean;
+  torchTurns?: number;
+  lanternActive?: boolean;
+  lanternTurns?: number;
+}): boolean {
+  if (typeof p.hp === 'number' && p.hp <= 0) return false;
+  const eq: EquipmentItem[] = p.savedSnapshot?.equipment
+    ? p.savedSnapshot.equipment
+    : (p.inventory || []).map((it, i) => ({
+        id: `eq_chk_${i}`,
+        name: it.n,
+        weight: it.w,
+        equipped: Boolean(it.equipped),
+      }));
+  const san = sanitizeLightState({
+    equipment: eq,
+    torchActive: p.torchActive,
+    torchTurns: p.torchTurns,
+    lanternActive: p.lanternActive,
+    lanternTurns: p.lanternTurns,
+  });
+  if (san.torchActive || san.lanternActive) return true;
+  const effs = p.effects || p.savedSnapshot?.activeEffects || [];
+  return effs.some((ef) => isMagicLightEffectName(ef.name));
 }
 
 export function isScrollItem(name: string): boolean {
@@ -1020,6 +1272,11 @@ export function calculateCharacterAC(char: CharacterState): {
 
   let acAsc = baseAsc + shieldApplied + modDes + totalBonusAC;
   if (hasShieldSpell) acAsc = Math.max(acAsc, 15);
+  for (const eff of char.activeEffects) {
+    if (typeof eff.minAcAsc === 'number' && eff.minAcAsc > acAsc) {
+      acAsc = eff.minAcAsc;
+    }
+  }
   const acDesc = 19 - acAsc;
 
   const unarmoredAcAsc = 10 + modDes + totalBonusAC;
@@ -2154,7 +2411,7 @@ export function createDefaultCharacter(edition: RuleEdition = 'basic'): Characte
     retainerNotes: '',
     wizardCompleted: false,
     torchActive: false,
-    torchTurns: 6,
+    torchTurns: 0,
     lanternActive: false,
     lanternTurns: 0,
     fatigue: 0,
@@ -2163,6 +2420,93 @@ export function createDefaultCharacter(edition: RuleEdition = 'basic'): Characte
     initialGoldRolled: false,
     languagesFixed: false,
     statsLocked: false,
+  };
+}
+
+export function buildCharacterFromConnectedPlayer(
+  player: {
+    peerId: string;
+    name: string;
+    charClass: CharacterClassId;
+    race?: RaceId;
+    edition?: RuleEdition;
+    level: number;
+    hp: number;
+    maxHp: number;
+    acSystem?: 'asc' | 'desc';
+    torchActive?: boolean;
+    torchTurns?: number;
+    lanternActive?: boolean;
+    lanternTurns?: number;
+    inventory?: { n: string; w: number; equipped?: boolean }[];
+    spells?: SpellEntry[];
+    effects?: ActiveEffect[];
+    portraitUrl?: string;
+    savedSnapshot?: CharacterState;
+  },
+  fallbackEdition: RuleEdition
+): CharacterState {
+  const ed: RuleEdition = player.savedSnapshot?.edition || player.edition || fallbackEdition;
+  if (player.savedSnapshot) {
+    const eq = (player.savedSnapshot.equipment || []).map((e) => ({ ...e }));
+    const san = sanitizeLightState({
+      equipment: eq,
+      torchActive: player.savedSnapshot.torchActive,
+      torchTurns: player.savedSnapshot.torchTurns,
+      lanternActive: player.savedSnapshot.lanternActive,
+      lanternTurns: player.savedSnapshot.lanternTurns,
+    });
+    return {
+      ...player.savedSnapshot,
+      edition: ed,
+      abilities: { ...player.savedSnapshot.abilities },
+      coins: { ...player.savedSnapshot.coins },
+      equipment: eq,
+      spells: (player.savedSnapshot.spells || []).map((s) => ({ ...s })),
+      activeEffects: (player.savedSnapshot.activeEffects || []).map((a) => ({ ...a })),
+      hpHistory: { ...(player.savedSnapshot.hpHistory || {}) },
+      torchActive: san.torchActive,
+      torchTurns: san.torchTurns,
+      lanternActive: san.lanternActive,
+      lanternTurns: san.lanternTurns,
+    };
+  }
+  const base = createDefaultCharacter(ed);
+  const eq: EquipmentItem[] = (player.inventory || []).map((it, idx) => ({
+    id: `eq_dm_${idx}_${player.peerId}`,
+    name: it.n,
+    weight: it.w,
+    equipped: Boolean(it.equipped),
+  }));
+  const san = sanitizeLightState({
+    equipment: eq,
+    torchActive: player.torchActive,
+    torchTurns: player.torchTurns,
+    lanternActive: player.lanternActive,
+    lanternTurns: player.lanternTurns,
+  });
+  return {
+    ...base,
+    id: player.peerId,
+    name: player.name,
+    charClass: player.charClass,
+    race: player.race || 'humano',
+    edition: ed,
+    level: player.level || 1,
+    title: getClassTitle(player.charClass, player.level || 1, ed),
+    hp: player.hp,
+    maxHp: Math.max(1, player.maxHp || 1),
+    acSystem: player.acSystem || base.acSystem,
+    torchActive: san.torchActive,
+    torchTurns: san.torchTurns,
+    lanternActive: san.lanternActive,
+    lanternTurns: san.lanternTurns,
+    equipment: eq,
+    spells: (player.spells || []).map((s) => ({ ...s })),
+    activeEffects: (player.effects || []).map((e) => ({ ...e })),
+    portraitUrl: player.portraitUrl,
+    wizardCompleted: true,
+    statsLocked: true,
   };
 }
 

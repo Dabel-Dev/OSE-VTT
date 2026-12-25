@@ -1,4 +1,5 @@
 import type { CharacterClassId, CharacterState, EquipmentItem, RaceId, RuleEdition, SpellEntry } from '../types/ose';
+import { sanitizeLightState } from './oseRules';
 
 export interface PregenStatsPreview {
   hp: number;
@@ -543,7 +544,7 @@ export const PREGEN_CHARACTERS: PregenCharacterEntry[] = [
       retainerNotes: '',
       wizardCompleted: true,
       torchActive: false,
-      torchTurns: 6,
+      torchTurns: 0,
       lanternActive: false,
       lanternTurns: 0,
       fatigue: 0,
@@ -629,7 +630,7 @@ export const PREGEN_CHARACTERS: PregenCharacterEntry[] = [
       retainerNotes: '',
       wizardCompleted: true,
       torchActive: false,
-      torchTurns: 6,
+      torchTurns: 0,
       lanternActive: false,
       lanternTurns: 0,
       fatigue: 0,
@@ -734,6 +735,14 @@ export function hydratePregenCharacter(char: CharacterState): CharacterState {
       ? canonical.spells
       : char.spells;
 
+  const sanLights = sanitizeLightState({
+    equipment,
+    torchActive: char.torchActive,
+    torchTurns: char.torchTurns,
+    lanternActive: char.lanternActive,
+    lanternTurns: char.lanternTurns,
+  });
+
   return {
     ...char,
     pregenId: pid,
@@ -743,6 +752,10 @@ export function hydratePregenCharacter(char: CharacterState): CharacterState {
     selectedMeleeName,
     selectedMissileName,
     spells,
+    torchActive: sanLights.torchActive,
+    torchTurns: sanLights.torchTurns,
+    lanternActive: sanLights.lanternActive,
+    lanternTurns: sanLights.lanternTurns,
   };
 }
 

@@ -13,6 +13,7 @@ import {
   rollDiceFormula,
 } from '../data/oseRules';
 import { resolveMonsterPortraitUrl } from '../utils/tokenPortraits';
+import { isGridMoveReachable } from '../utils/gridFootprint';
 import { pickEnemyDeathLine, pickPcDeathLine } from '../components/common/DramaticBanner';
 import type {
   CharacterState,
@@ -817,8 +818,8 @@ export class PlayerDevSimulator {
   }
 
   private pushStatus() {
-    const allies = this.combatants.filter((c) => c.isPc && c.peerId !== this.playerPeerId);
-    const enemies = this.combatants.filter((c) => !c.isPc);
+    const allies = this.combatants.filter((c) => (c.isPc || c.isNpcAlly) && c.peerId !== this.playerPeerId);
+    const enemies = this.combatants.filter((c) => !c.isPc && !c.isNpcAlly);
     this.onStatus({
       preset: this.preset,
       forceTie: this.forceTie,
@@ -913,10 +914,11 @@ export class PlayerDevSimulator {
         const me = this.combatants.find((c) => c.peerId === this.playerPeerId);
         if (!me || me.isDead || me.hasFled) return;
         this.playerDecl = decl;
-        const isAutoLocked = decl.type === 'turn_undead' || (decl.type === 'spell' && Boolean(decl.spellName));
+        const isNoMoveAction = decl.type === 'turn_undead' || (decl.type === 'spell' && Boolean(decl.spellName));
+        const isAutoLocked = decl.type === 'turn_undead';
         this.combatants = this.combatants.map((c) => {
           if (c.peerId !== this.playerPeerId) return c;
-          const nextMov = isAutoLocked
+          const nextMov = isNoMoveAction
             ? 0
             : decl.type === 'retreat'
               ? Math.floor(c.movementTotal / 2)
@@ -978,14 +980,20 @@ export class PlayerDevSimulator {
         if (outOfCombat && (this.outcome === 'fled' || this.outcome === 'defeat')) return;
         const mover = this.combatants.find((c) => c.peerId === this.playerPeerId);
         if (!mover || mover.isDead || mover.hasFled || mover.hp <= 0) return;
-        const targetCell = toCell(nx, ny);
-        const blocked = this.combatants.some((c) => {
-          if (c.id === mover.id || c.isDead || c.hasFled || c.hp <= 0) return false;
-          const cc = toCell(c.x, c.y);
-          return cc.col === targetCell.col && cc.row === targetCell.row;
-        });
-        if (blocked) return;
         if (outOfCombat) {
+          const reachOut = isGridMoveReachable({
+            fromX: mover.x,
+            fromY: mover.y,
+            toX: nx,
+            toY: ny,
+            gridSize: mover.gridSize,
+            maxCells: 200,
+            combatants: this.combatants,
+            moverId: mover.id,
+            cal: SIM_GRID,
+            moverIsAlly: true,
+          });
+          if (!reachOut.ok) return;
           this.combatants = this.combatants.map((c) =>
             c.peerId === this.playerPeerId
               ? {
@@ -1003,15 +1011,47 @@ export class PlayerDevSimulator {
           this.syncState();
           break;
         }
-        const startX = typeof mover.roundStartX === 'number' ? mover.roundStartX : mover.x;
-        const startY = typeof mover.roundStartY === 'number' ? mover.roundStartY : mover.y;
-        const allowedMov = Math.max(0, mover.movementRemaining + mover.movementSpentThisRound);
-        const distFromStart = chebFeet({ x: startX, y: startY }, { x: nx, y: ny });
-        if (distFromStart > allowedMov + 1) {
-          this.addLog(`Movimiento bloqueado: ${distFromStart}’ desde el inicio (máx ${allowedMov}’).`);
+        if (
+          mover.hasActed ||
+          mover.plannedAction?.type === 'spell' ||
+          mover.plannedAction?.type === 'turn_undead' ||
+          this.playerDecl?.type === 'spell' ||
+          this.playerDecl?.type === 'turn_undead'
+        ) {
+          this.addLog('Movimiento bloqueado: quien lanza un conjuro o expulsa no puede moverse en este asalto.');
           this.pushStatus();
           return;
         }
+        const startX = typeof mover.roundStartX === 'number' ? mover.roundStartX : mover.x;
+        const startY = typeof mover.roundStartY === 'number' ? mover.roundStartY : mover.y;
+        const allowedMov = Math.max(0, mover.movementRemaining + mover.movementSpentThisRound);
+        const maxCells = Math.floor(allowedMov / SIM_GRID.scaleFeet);
+        const reach = isGridMoveReachable({
+          fromX: startX,
+          fromY: startY,
+          toX: nx,
+          toY: ny,
+          gridSize: mover.gridSize,
+          maxCells,
+          combatants: this.combatants,
+          moverId: mover.id,
+          cal: SIM_GRID,
+          moverIsAlly: true,
+        });
+        if (!reach.ok) {
+          if (reach.blockedReason === 'bounds') {
+            this.addLog('Movimiento bloqueado: fuera de los límites del tablero.');
+          } else if (reach.blockedReason === 'occupied') {
+            this.addLog('Movimiento bloqueado: casilla ocupada por otro token.');
+          } else if (reach.blockedReason === 'wall') {
+            this.addLog('Movimiento bloqueado: trayectoria obstaculizada.');
+          } else {
+            this.addLog(`Movimiento bloqueado: ${reach.distCells * SIM_GRID.scaleFeet}’ desde el inicio (máx ${allowedMov}’).`);
+          }
+          this.pushStatus();
+          return;
+        }
+        const distFromStart = reach.distCells * SIM_GRID.scaleFeet;
         this.combatants = this.combatants.map((c) =>
           c.peerId === this.playerPeerId
             ? {
@@ -1049,7 +1089,7 @@ export class PlayerDevSimulator {
         const action = rawAction?.targetId && !rawAction.targetLockedAt
           ? { ...rawAction, targetLockedAt: Date.now() }
           : rawAction;
-        const livingEnemies = this.combatants.filter((e) => !e.isPc && !e.isDead && !e.hasFled && e.hp > 0);
+        const livingEnemies = this.combatants.filter((e) => !e.isPc && !e.isNpcAlly && !e.isDead && !e.hasFled && e.hp > 0);
         this.combatants = this.combatants.map((c) => {
           if (c.peerId !== this.playerPeerId) return c;
           let nextX = c.x;
@@ -1086,9 +1126,22 @@ export class PlayerDevSimulator {
       }
 
       case 'PLAYER_CANCEL_TURN': {
-        this.combatants = this.combatants.map((c) =>
-          c.peerId === this.playerPeerId ? { ...c, hasActed: false, plannedAction: null } : c
-        );
+        this.combatants = this.combatants.map((c) => {
+          if (c.peerId !== this.playerPeerId) return c;
+          const preservedSpell =
+            this.playerDecl?.type === 'spell' && this.playerDecl.spellName
+              ? ({
+                  type: 'spell',
+                  spellName: this.playerDecl.spellName,
+                } as PlannedAction)
+              : null;
+          return {
+            ...c,
+            hasActed: false,
+            plannedAction: preservedSpell,
+            movementRemaining: preservedSpell ? 0 : c.movementRemaining,
+          };
+        });
         this.emit({ type: 'TURN_CANCEL_ACK' });
         this.syncState();
         break;
@@ -1128,7 +1181,7 @@ export class PlayerDevSimulator {
         const corpseId = String(p.corpseId || '');
         const tag = String(p.itemName || '');
         if (!corpseId || tag === 'NONE') return;
-        const corpse = this.combatants.find((c) => c.id === corpseId && !c.isPc && c.isDead && !c.isFleeing && !c.hasFled);
+        const corpse = this.combatants.find((c) => c.id === corpseId && !c.isPc && !c.isNpcAlly && c.isDead && !c.isFleeing && !c.hasFled);
         if (!corpse || corpse.lootItems.length === 0) return;
         const me = this.combatants.find((c) => c.peerId === this.playerPeerId);
         if (me) {
@@ -1209,7 +1262,7 @@ export class PlayerDevSimulator {
   private declareBots() {
     this.botDecls.clear();
     const livingUndead = this.combatants.some(
-      (c) => !c.isPc && !c.isDead && !c.isFleeing && /esqueleto|zombi|necr[oó]fago|momia/i.test(c.name)
+      (c) => !c.isPc && !c.isNpcAlly && !c.isDead && !c.isFleeing && /esqueleto|zombi|necr[oó]fago|momia/i.test(c.name)
     );
     for (const bot of this.combatants) {
       if (!bot.isPc || bot.peerId === this.playerPeerId || bot.isDead || bot.isAsleep) continue;
@@ -1382,7 +1435,7 @@ export class PlayerDevSimulator {
 
   private executeBotAllies() {
     const ts = Date.now();
-    const livingEnemies = () => this.combatants.filter((c) => !c.isPc && !c.isDead && !c.isFleeing && c.hp > 0);
+    const livingEnemies = () => this.combatants.filter((c) => !c.isPc && !c.isNpcAlly && !c.isDead && !c.isFleeing && c.hp > 0);
     for (let i = 0; i < this.combatants.length; i++) {
       const bot = this.combatants[i];
       if (!bot.isPc || bot.peerId === this.playerPeerId || bot.isDead || bot.isAsleep || bot.hasActed) continue;
@@ -1474,10 +1527,10 @@ export class PlayerDevSimulator {
 
   private planBotEnemies() {
     const ts = Date.now();
-    const livingPcs = () => this.combatants.filter((c) => c.isPc && !c.isDead && !c.hasFled && c.hp > 0);
+    const livingPcs = () => this.combatants.filter((c) => (c.isPc || c.isNpcAlly) && !c.isDead && !c.hasFled && c.hp > 0);
     for (let i = 0; i < this.combatants.length; i++) {
       const m = this.combatants[i];
-      if (m.isPc || m.isDead || m.isAsleep || m.hasFled || m.hp <= 0) continue;
+      if (m.isPc || m.isNpcAlly || m.isDead || m.isAsleep || m.hasFled || m.hp <= 0) continue;
       const pcs = livingPcs();
       if (pcs.length === 0) break;
 
@@ -1586,7 +1639,7 @@ export class PlayerDevSimulator {
         if (c.isDead || c.isAsleep || c.hasFled || c.hp <= 0) return false;
         if (c.isFleeing && c.plannedAction?.type !== 'flee') return false;
         if (side === 'both') return true;
-        return side === 'pcs' ? c.isPc : !c.isPc;
+        return side === 'pcs' ? Boolean(c.isPc || c.isNpcAlly) : !c.isPc && !c.isNpcAlly;
       })
       .sort((a, b) => orderRank(a) - orderRank(b));
 
@@ -1680,7 +1733,7 @@ export class PlayerDevSimulator {
           const sleptIds: string[] = [];
           const sleptNames: string[] = [];
           const sleptTargets: Combatant[] = [];
-          const livingTargets = simList.filter((c) => !c.isPc && !c.isDead && !c.isAsleep && !/esqueleto|zombi/i.test(c.name));
+          const livingTargets = simList.filter((c) => !c.isPc && !c.isNpcAlly && !c.isDead && !c.isAsleep && !/esqueleto|zombi/i.test(c.name));
           for (const t of livingTargets) {
             if (used + 1 <= hdPool) {
               used += 1;
@@ -1752,7 +1805,7 @@ export class PlayerDevSimulator {
           });
           queuedAny = true;
         } else if (/encantar/i.test(spName)) {
-          const tgt = simList.find((c) => c.id === act.targetId && !c.isDead) || simList.find((c) => !c.isPc && !c.isDead);
+          const tgt = simList.find((c) => c.id === act.targetId && !c.isDead) || simList.find((c) => !c.isPc && !c.isNpcAlly && !c.isDead);
           const casterId = freshActor.id;
           const isPlayer = freshActor.peerId === this.playerPeerId;
           if (tgt && !/esqueleto|zombi/i.test(tgt.name)) {
@@ -1865,6 +1918,7 @@ export class PlayerDevSimulator {
         const undead = simList.filter(
           (c) =>
             !c.isPc &&
+            !c.isNpcAlly &&
             !c.isDead &&
             !c.isFleeing &&
             /esqueleto|zombi|necr[oó]fago|espectro|aparici[oó]n|momia|albedo|vampiro|no[- ]?muerto/i.test(c.name)
@@ -1986,7 +2040,8 @@ export class PlayerDevSimulator {
       // Melee or Missile Attack — EACH gets its own modal!
       let tgt = simList.find((c) => c.id === act.targetId && !c.isDead && c.hp > 0);
       if (!tgt) {
-        tgt = simList.find((c) => c.isPc !== freshActor.isPc && !c.isDead && !c.isFleeing && c.hp > 0);
+        const actorSideAlly = Boolean(freshActor.isPc || freshActor.isNpcAlly);
+        tgt = simList.find((c) => Boolean(c.isPc || c.isNpcAlly) !== actorSideAlly && !c.isDead && !c.isFleeing && c.hp > 0);
       }
       if (!tgt) continue;
       const distFt = chebFeet(freshActor, tgt);
@@ -2037,7 +2092,7 @@ export class PlayerDevSimulator {
                 ...c,
                 hp: nextHp,
                 isDead: killed,
-                isFleeing: killed && !c.isPc ? false : c.isFleeing,
+                isFleeing: killed && !c.isPc && !c.isNpcAlly ? false : c.isFleeing,
                 isAtDeathsDoor: atDeathsDoor,
                 isStabilized: killed ? false : atDeathsDoor ? false : c.isStabilized,
                 isAsleep: false,
@@ -2074,7 +2129,7 @@ export class PlayerDevSimulator {
         }
 
         // For the player viewing combat: enemy hitting PC/ally is BAD (failure/red), PC/ally hitting enemy is GOOD (success/green)!
-        const isEnemyAttackingUs = !freshActor.isPc && tgt.isPc;
+        const isEnemyAttackingUs = !freshActor.isPc && !freshActor.isNpcAlly && Boolean(tgt.isPc || tgt.isNpcAlly);
 
         queuedItems.push({
           narrative: {
@@ -2120,7 +2175,7 @@ export class PlayerDevSimulator {
                     ...c,
                     hp: nextHp,
                     isDead: killed,
-                    isFleeing: killed && !c.isPc ? false : c.isFleeing,
+                    isFleeing: killed && !c.isPc && !c.isNpcAlly ? false : c.isFleeing,
                     isAtDeathsDoor: atDeathsDoor,
                     isStabilized: killed ? false : atDeathsDoor ? false : c.isStabilized,
                     isAsleep: false,
@@ -2132,7 +2187,7 @@ export class PlayerDevSimulator {
               this.emit({ type: 'APPLY_HP_DELTA', payload: { delta: -dmg, newHp: nextHp } });
               if (killed) this.emit({ type: 'PC_DEATH' });
             }
-            if (killed && !tgt.isPc && wasAlive) {
+            if (killed && !tgt.isPc && !tgt.isNpcAlly && wasAlive) {
               this.emit({
                 type: 'DRAMATIC_BANNER',
                 payload: {
@@ -2176,7 +2231,7 @@ export class PlayerDevSimulator {
           mod ? `${mod >= 0 ? '+' : ''}${mod}` : ''
         } = ${total} vs CA ${tgtAc} → FALLO.`;
         this.addLog(missLine);
-        const isEnemyAttackingUs = !freshActor.isPc && tgt.isPc;
+        const isEnemyAttackingUs = !freshActor.isPc && !freshActor.isNpcAlly && Boolean(tgt.isPc || tgt.isNpcAlly);
 
         queuedItems.push({
           narrative: {
@@ -2221,7 +2276,7 @@ export class PlayerDevSimulator {
     }
 
     // Check enemy morale at half dead
-    const allEnemies = simList.filter((c) => !c.isPc);
+    const allEnemies = simList.filter((c) => !c.isPc && !c.isNpcAlly);
     const livingEnemies = allEnemies.filter((c) => !c.isDead && !c.isFleeing && !c.hasFled && !c.isAsleep && c.hp > 0);
     if (!this.moraleCheckedHalf && livingEnemies.length > 0 && livingEnemies.length <= Math.floor(allEnemies.length / 2)) {
       this.moraleCheckedHalf = true;
@@ -2233,7 +2288,7 @@ export class PlayerDevSimulator {
         const breaks = mRoll > moraleVal;
         if (breaks) {
           simList = simList.map((c) =>
-            !c.isPc && !c.isDead && !c.isAsleep && !c.hasFled
+            !c.isPc && !c.isNpcAlly && !c.isDead && !c.isAsleep && !c.hasFled
               ? { ...c, isFleeing: true, plannedAction: { type: 'flee' } }
               : c
           );
@@ -2258,7 +2313,7 @@ export class PlayerDevSimulator {
           onDone: () => {
             if (breaks) {
               this.combatants = this.combatants.map((c) =>
-                !c.isPc && !c.isDead && !c.isAsleep && !c.hasFled
+                !c.isPc && !c.isNpcAlly && !c.isDead && !c.isAsleep && !c.hasFled
                   ? { ...c, isFleeing: true, plannedAction: { type: 'flee' } }
                   : c
               );
@@ -2271,15 +2326,15 @@ export class PlayerDevSimulator {
     }
 
     const finalizePass = () => {
-      const livingEnemies = this.combatants.filter((c) => !c.isPc && !c.isDead && !c.isFleeing && !c.hasFled && c.hp > 0);
+      const livingEnemies = this.combatants.filter((c) => !c.isPc && !c.isNpcAlly && !c.isDead && !c.isFleeing && !c.hasFled && c.hp > 0);
       const anyEnemyActive = livingEnemies.length > 0;
       const anyPcActive = this.combatants.some((c) => c.isPc && !c.isDead && !c.hasFled && c.hp > 0);
       if (!anyEnemyActive) {
         this.combatants = this.combatants.map((c) =>
-          !c.isPc && c.isFleeing ? { ...c, hasFled: true, isRevealed: false, lootItems: [], plannedAction: null } : c
+          !c.isPc && !c.isNpcAlly && c.isFleeing ? { ...c, hasFled: true, isRevealed: false, lootItems: [], plannedAction: null } : c
         );
         const hasLootableCorpses = this.combatants.some(
-          (c) => !c.isPc && c.isDead && !c.isFleeing && !c.hasFled && c.lootItems.length > 0
+          (c) => !c.isPc && !c.isNpcAlly && c.isDead && !c.isFleeing && !c.hasFled && c.lootItems.length > 0
         );
         this.outcome = 'victory';
         this.phase = 'idle';
@@ -2395,10 +2450,10 @@ export class PlayerDevSimulator {
     }
 
     if (anyEscaped) {
-      const livingEnemies = this.combatants.filter((c) => !c.isPc && !c.isDead && !c.isFleeing && !c.hasFled && c.hp > 0);
+      const livingEnemies = this.combatants.filter((c) => !c.isPc && !c.isNpcAlly && !c.isDead && !c.isFleeing && !c.hasFled && c.hp > 0);
       if (livingEnemies.length === 0) {
         this.combatants = this.combatants.map((c) =>
-          !c.isPc && c.isFleeing ? { ...c, hasFled: true, isRevealed: false, lootItems: [], plannedAction: null } : c
+          !c.isPc && !c.isNpcAlly && c.isFleeing ? { ...c, hasFled: true, isRevealed: false, lootItems: [], plannedAction: null } : c
         );
         this.outcome = 'victory';
         this.phase = 'idle';
@@ -2472,14 +2527,14 @@ export class PlayerDevSimulator {
       ...c,
       hasActed: false,
       movedThisTurn: false,
-      plannedAction: !c.isPc && c.isFleeing && !c.isDead && !c.hasFled ? ({ type: 'flee' } as PlannedAction) : null,
+      plannedAction: !c.isPc && !c.isNpcAlly && c.isFleeing && !c.isDead && !c.hasFled ? ({ type: 'flee' } as PlannedAction) : null,
       isFleeing: c.isPc ? false : c.isFleeing,
       autoRetreatBonus: false,
       damageTakenThisRound: 0,
       saveFailedThisRound: false,
       roundStartX: c.x,
       roundStartY: c.y,
-      movementRemaining: !c.isPc && c.isFleeing && !c.isDead && !c.hasFled ? getCombatantExplorationSpeed(c) : c.movementTotal,
+      movementRemaining: !c.isPc && !c.isNpcAlly && c.isFleeing && !c.isDead && !c.hasFled ? getCombatantExplorationSpeed(c) : c.movementTotal,
       movementSpentThisRound: 0,
     }));
     this.emit({ type: 'ROUND_END_ADVANCE', payload: { rounds: 1 } });

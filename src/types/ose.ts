@@ -92,6 +92,8 @@ export interface ActiveEffect {
   type: 'buff' | 'debuff';
   duration: number | null; // null = permanent/manual
   unit: 'turns' | 'rounds';
+  minAcAsc?: number;
+  note?: string;
 }
 
 export interface CharacterState {
@@ -304,6 +306,30 @@ export interface PlannedAction {
   targetLockedAt?: number;
 }
 
+export type AllyRoleKind = 'retainer' | 'mercenary';
+
+export interface AllySheetMeta {
+  kind: AllyRoleKind;
+  patronPeerId: string | null;
+  patronName: string;
+  archetype: string;
+  charClass?: CharacterClassId | 'humano_normal';
+  level: number;
+  loyalty: number;
+  wageDesc: string;
+  xpShare: 'half' | 'none';
+  xpEarned?: number;
+  sourcePregenId?: string;
+  saves: {
+    m: number;
+    v: number;
+    p: number;
+    a: number;
+    h: number;
+  };
+  notes?: string;
+}
+
 export interface Combatant {
   id: string;
   peerId?: string | null;
@@ -359,6 +385,7 @@ export interface Combatant {
   effects?: ActiveEffect[];
   fullStats?: BestiaryMonster | { ts?: string; gac0?: string; px?: string } | null;
   portraitUrl?: string;
+  allyMeta?: AllySheetMeta;
 }
 
 export type CombatPhase =

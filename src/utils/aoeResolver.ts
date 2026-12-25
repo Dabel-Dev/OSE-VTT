@@ -88,7 +88,12 @@ export function getCombatantSaveTarget(
   const thresholds = parseSaveThresholds(tsStr);
   const target = thresholds[getSaveCodeIndex(code)] ?? 15;
 
-  const effects = player?.effects || c.effects || [];
+  const effects =
+    player?.effects && player.effects.length > 0
+      ? player.effects
+      : c.effects && c.effects.length > 0
+        ? c.effects
+        : [];
   const buffSave = effects.reduce((sum, e) => sum + (Number(e.save) || 0), 0);
   const wisScore = player?.savedSnapshot?.abilities?.sab;
   const wisMod = code === 'V' || code === 'H' ? getWisdomSaveMod(wisScore) : 0;
@@ -667,7 +672,176 @@ export function classifySpellSaveAndAoe(
     };
   }
 
+  if (key.includes('manos ardientes')) {
+    return {
+      saveType: 'H',
+      effectOnFail: 'half_damage',
+      damageFormula: `1d3+${lvl}`,
+      damagePerLevel: true,
+      halfOnSave: true,
+      autoHit: true,
+      aoe: { shape: 'cone', rangeFt: 15, widthFt: 15, centeredOnCaster: true },
+      summary: 'Abanico de llamas de 15’ × 15’ desde el lanzador.',
+    };
+  }
+
+  if (key.includes('cono de frio')) {
+    return {
+      saveType: 'H',
+      effectOnFail: 'half_damage',
+      damageFormula: `${lvl}d6`,
+      damagePerLevel: true,
+      halfOnSave: true,
+      autoHit: true,
+      aoe: { shape: 'cone', rangeFt: 60, widthFt: 20, centeredOnCaster: true },
+      summary: `Cono gélido de 60’ × 20’ · ${lvl}d6 daño (mitad con salvación H).`,
+    };
+  }
+
+  if (key.includes('patron arcoiris') || key.includes('patron hipnotico')) {
+    return {
+      saveType: 'H',
+      effectOnFail: 'stun',
+      autoHit: true,
+      aoe: { shape: 'sphere', rangeFt: 120, radiusFt: 15 },
+      debuffEffect: { name: 'Fascinado', ac: -2, atk: -4, duration: 2, unit: 'rounds' },
+      summary: 'Patrón luminoso (15’ radio) · Salvación H o fascinado.',
+    };
+  }
+
+  if (key.includes('telarana')) {
+    return {
+      saveType: 'H',
+      effectOnFail: 'entangle',
+      autoHit: true,
+      aoe: { shape: 'sphere', rangeFt: 10, radiusFt: 10 },
+      debuffEffect: { name: 'Atrapado (Telaraña)', ac: -2, atk: -2, duration: 48, unit: 'turns' },
+      summary: 'Telaraña pegajosa (10’ radio) · Inmoviliza en el área.',
+    };
+  }
+
+  if (key.includes('silencio')) {
+    return {
+      saveType: 'H',
+      effectOnFail: 'negate_damage',
+      autoHit: true,
+      aoe: { shape: 'sphere', rangeFt: 180, radiusFt: 15 },
+      summary: 'Silencio mágico (15’ radio) · Impide sonido y conjuros.',
+    };
+  }
+
+  if (key.includes('luz continua') || key.includes('continua luz') || key.includes('oscuridad continua') || key.includes('continua oscuridad')) {
+    const isDark = key.includes('oscuridad');
+    return {
+      saveType: 'H',
+      effectOnFail: 'blind',
+      autoHit: true,
+      aoe: { shape: 'sphere', rangeFt: 120, radiusFt: 30 },
+      summary: isDark ? 'Oscuridad continua (30’ radio).' : 'Luz continua mágica (30’ radio).',
+    };
+  }
+
+  if (key === 'luz' || key === 'oscuridad') {
+    const isDark = key === 'oscuridad';
+    return {
+      saveType: 'H',
+      effectOnFail: 'blind',
+      autoHit: true,
+      aoe: { shape: 'sphere', rangeFt: 120, radiusFt: 15 },
+      summary: isDark ? 'Oscuridad mágica (15’ radio).' : 'Iluminación mágica (15’ radio).',
+    };
+  }
+
+  if (key.includes('invisibilidad') && key.includes('10')) {
+    return {
+      saveType: 'H',
+      effectOnFail: 'negate_damage',
+      autoHit: true,
+      aoe: { shape: 'sphere', rangeFt: 120, radiusFt: 10 },
+      summary: 'Invisibilidad en área (10’ radio).',
+    };
+  }
+
+  if (key.includes('proteccion contra el mal') && key.includes('10')) {
+    return {
+      saveType: 'H',
+      effectOnFail: 'negate_damage',
+      autoHit: true,
+      aoe: { shape: 'aura', rangeFt: 10, radiusFt: 10, centeredOnCaster: true },
+      summary: 'Aura de protección contra el mal (10’ radio).',
+    };
+  }
+
+  if (key === 'bendicion') {
+    return {
+      saveType: 'H',
+      effectOnFail: 'negate_damage',
+      autoHit: true,
+      aoe: { shape: 'sphere', rangeFt: 60, radiusFt: 10 },
+      summary: 'Área de bendición (20’ × 20’ / 10’ radio) · +1 moral, ataque y daño.',
+    };
+  }
+
+  if (key.includes('obscurecimiento')) {
+    return {
+      saveType: 'H',
+      effectOnFail: 'negate_damage',
+      autoHit: true,
+      aoe: { shape: 'aura', rangeFt: 15, radiusFt: 15, centeredOnCaster: true },
+      summary: 'Niebla densa alrededor del lanzador (15’ radio).',
+    };
+  }
+
+  if (key.includes('controlar temperatura')) {
+    return {
+      saveType: 'H',
+      effectOnFail: 'negate_damage',
+      autoHit: true,
+      aoe: { shape: 'aura', rangeFt: 10, radiusFt: 10, centeredOnCaster: true },
+      summary: 'Aura de temperatura controlada (10’ radio).',
+    };
+  }
+
+  if (key.includes('fuego feerico')) {
+    return {
+      saveType: 'H',
+      effectOnFail: 'negate_damage',
+      autoHit: true,
+      aoe: { shape: 'sphere', rangeFt: 80, radiusFt: 20 },
+      debuffEffect: { name: 'Fuego feérico', ac: -2, duration: 12, unit: 'turns' },
+      summary: 'Aura luminosa (20’ radio) · Delinea objetivos (-2 CA).',
+    };
+  }
+
+  if (key.includes('plaga de insectos')) {
+    return {
+      saveType: 'H',
+      effectOnFail: 'negate_damage',
+      autoHit: true,
+      aoe: { shape: 'sphere', rangeFt: 480, radiusFt: 30 },
+      summary: 'Enjambre de insectos (30’ radio).',
+    };
+  }
+
+  if (key.includes('muro de fuego') || key.includes('muro de hielo') || key.includes('muro de piedra') || key.includes('muro de espinos') || key.includes('muro prismatico')) {
+    return {
+      saveType: 'H',
+      effectOnFail: 'negate_damage',
+      autoHit: true,
+      aoe: { shape: 'line', rangeFt: 60, widthFt: 5 },
+      summary: 'Muro mágico (60’ de longitud × 5’ de grosor).',
+    };
+  }
+
   return null;
+}
+
+export function formatAoeMeasure(aoe: AoeSpec): string {
+  if (aoe.shape === 'cone') return `Cono ${aoe.rangeFt}’ × ${aoe.widthFt || 20}’`;
+  if (aoe.shape === 'line') return `Línea ${aoe.rangeFt}’ × ${aoe.widthFt || 5}’`;
+  if (aoe.shape === 'sphere') return `Esfera ${aoe.radiusFt || 20}’ rad`;
+  if (aoe.shape === 'aura') return `Aura ${aoe.radiusFt || aoe.rangeFt || 15}’ rad`;
+  return `1 obj. (${aoe.rangeFt}’)`;
 }
 
 function pointToSegmentDistance(
@@ -795,3 +969,53 @@ export function findCombatantsInAoe(
 
   return hits;
 }
+
+export type SpellTargetRequirement = 'enemy' | 'ally' | 'any' | 'none';
+
+/**
+ * Classifies whether casting a spell in combat requires selecting a target token
+ * ('enemy', 'ally', 'any') or requires no target selection ('none', e.g. self-buffs/auras/utility).
+ */
+export function getSpellTargetRequirement(spellName: string): SpellTargetRequirement {
+  const n = stripAccents(spellName || '');
+  if (!n) return 'none';
+
+  // Self-centered protection auras & personal utility spells (never force picking a target)
+  if (
+    /^(luz|oscuridad|luz continua|oscuridad continua|escudo|desenfoque|imagen multiple|reflejo|reflejar|esfera prismatica|concha antimagica|forma espectral|forma de arbol|levitar|polimorfizarse a si mismo|pasar sin dejar rastro|obscurecimiento|controlar temperatura|controlar los vientos|controlar el clima|rostro terrorifico|cambiar apariencia|proteccion contra el mal|proteccion contra el bien)/.test(n) ||
+    /detectar|localizar|conocer alineamiento|encontrar trampas|leer |hablar con|comprender|augurio|adivinacion|comunion|vision|clariaudiencia|clarividencia|espionaje|contactar|invocar|convocar|crear |portal|teleportar|puerta dimensional|pasar muros|mover tierra|terremoto|deshacer|abrir|cerradura|flotar|montura|disco flotante|cuerda encantada|sirviente invisible|sirvienta invisible|alarma|glifo|simbolo|escritura|proyeccion astral|crecimiento vegetal|deseo/.test(n)
+  ) {
+    return 'none';
+  }
+
+  // Ally-targeted healing, cures, buffs & protections castable on allies/self
+  if (
+    /curar heridas|sanar|restaurar|neutralizar veneno|quitar el miedo|quitar miedo|extirpar maldicion|extirpar geas|extirpar encanto|bendicion(?! inversa)|piel de corteza|resistir fuego|resistir frio|invisibilidad|volar|infravision|respirar bajo el agua|celeridad|prisa|golpear|muerte aparente|transformacion vegetal|crecimiento animal|hacer crecer animal|fuego frio|proteccion contra el fuego|proteccion contra rayos|proteccion contra elementos|proteccion contra armas|alzar a los muertos|aura sagrada/.test(n)
+  ) {
+    return 'ally';
+  }
+
+  // Spells applicable to any creature (friend or foe)
+  if (/disipar|polimorfizar a otro|telequinesis|telecinesis/.test(n)) {
+    return 'any';
+  }
+
+  // Offensive, save-inducing, control, and aimed area combat spells
+  if (
+    /proyectil magico|dormir|sueno|bola de fuego|relampago|llamar al relampago|rayo|manos ardientes|abanico cromatico|miedo|causar miedo|causar heridas|causar enfermedad|retener |inmovilizar|paralizar|carne a piedra|petrificar|encantar|amistad animal|sugestion|ceguera|sordera|mirada hipnotica|imbecilidad|maldicion|mision|geas|infortunio|flagelo|confusion|caos|emocion|patron hipnotico|patron arcoiris|telarana|enredar|fuego feerico|silencio|plaga de insectos|nube letal|conjuro de muerte|dedo de la muerte|desintegrar|asesino fantasmal|alucinacion mortal|calentar metal|enfriar metal|fuerza fantasmal|fuerza fantasmagorica|sombra invocada|monstruo ilusorio|muro de |cono de frio|envejecer|marchitar|marchitamiento|explosion|toque|enmaranar|tormenta/.test(n)
+  ) {
+    return 'enemy';
+  }
+
+  // Fallback based on SaveSpec metadata
+  const spec = classifySpellSaveAndAoe(spellName, 5);
+  if (spec) {
+    if (spec.aoe?.centeredOnCaster) return 'none';
+    if (spec.effectOnFail || spec.damageFormula) {
+      return 'enemy';
+    }
+  }
+
+  return 'none';
+}
+

@@ -3,10 +3,13 @@ import type { AoeShapeKind, Combatant, GridCalibration, GroundItem } from '../..
 import {
   doFootprintsOverlap,
   findOccupiedBlocker,
+  getMapGridBounds,
+  getReachableGridCells,
   getTokenFootprint,
   getTokenGridSize,
   getTokenVisualSizePx,
   isFootprintMoveBlockedByMap,
+  isGridMoveReachable,
   snapTokenToGrid,
 } from '../../utils/gridFootprint';
 import { getEncounterBandPalette, useThemePrefs } from '../../utils/themePrefs';
@@ -23,6 +26,7 @@ export interface AoePreviewOverlay {
   radiusFt?: number;
   originGridSize?: number;
   label?: string;
+  tone?: 'enemy' | 'ally';
 }
 
 export interface CroppedSnippetView {
@@ -399,8 +403,8 @@ export const BattlemapCanvas: React.FC<BattlemapCanvasProps> = ({
   }, [canMove, role, ownPeerId, playerName, combatants, activeCombatantId, lockPlayerTokens]);
 
   const reachableCells = useMemo(() => {
-    if (!mover) return [];
-    if (role === 'player' && combatActive === false) return [];
+    if (!mover || combatActive === false) return [];
+    if (mover.plannedAction?.type === 'spell' || mover.plannedAction?.type === 'turn_undead') return [];
     const allowedMov = Math.max(0, (mover.movementRemaining || 0) + (mover.movementSpentThisRound || 0));
     if (allowedMov <= 0) return [];
     const scaleFt = Math.max(1, calibration.scaleFeet || 10);
@@ -415,9 +419,17 @@ export const BattlemapCanvas: React.FC<BattlemapCanvasProps> = ({
     const anchorY = typeof mover.roundStartY === 'number' ? mover.roundStartY : mover.y;
     const startFp = getTokenFootprint(anchorX, anchorY, moverSize, calibration);
     const curFp = getTokenFootprint(mover.x, mover.y, moverSize, calibration);
-    const otherFootprints = combatants
-      .filter((o) => o.id !== mover.id && !o.isDead && !o.hasFled && o.hp > 0)
-      .map((o) => getTokenFootprint(o.x, o.y, o.gridSize, calibration));
+
+    const bfsCells = getReachableGridCells({
+      startX: anchorX,
+      startY: anchorY,
+      gridSize: moverSize,
+      maxCells,
+      combatants,
+      moverId: mover.id,
+      cal: calibration,
+      moverIsAlly: Boolean(mover.isPc || mover.isNpcAlly),
+    });
 
     const cells: {
       col: number;
@@ -429,35 +441,121 @@ export const BattlemapCanvas: React.FC<BattlemapCanvasProps> = ({
       isStartCell: boolean;
     }[] = [];
 
-    for (let dc = -maxCells; dc <= maxCells; dc++) {
-      for (let dr = -maxCells; dr <= maxCells; dr++) {
-        if (Math.max(Math.abs(dc), Math.abs(dr)) > maxCells) continue;
-        const candStartCol = startFp.startCol + dc;
-        const candStartRow = startFp.startRow + dr;
-        if (candStartCol === curFp.startCol && candStartRow === curFp.startRow) continue;
+    for (const c of bfsCells) {
+      if (c.col === curFp.startCol && c.row === curFp.startRow) continue;
+      const localX = c.worldCenterX - (moverSize * cw) * 0.5 - offsetX;
+      const localY = c.worldCenterY - (moverSize * ch) * 0.5 - offsetY;
+      if (localX + cw * moverSize < 0 || localY + ch * moverSize < 0 || localX > boardW || localY > boardH) continue;
+      cells.push({
+        col: c.col,
+        row: c.row,
+        localX,
+        localY,
+        worldCenterX: c.worldCenterX,
+        worldCenterY: c.worldCenterY,
+        isStartCell: false,
+      });
+    }
 
-        const worldCenterX = Math.round(originX + (candStartCol + moverSize * 0.5) * cw);
-        const worldCenterY = Math.round(originY + (candStartRow + moverSize * 0.5) * ch);
-        const candFp = getTokenFootprint(worldCenterX, worldCenterY, moverSize, calibration);
-        if (otherFootprints.some((fp) => doFootprintsOverlap(candFp, fp))) continue;
-        if (isFootprintMoveBlockedByMap(mover.x, mover.y, worldCenterX, worldCenterY, moverSize, calibration)) continue;
-
-        const localX = worldCenterX - cw * 0.5 - offsetX;
-        const localY = worldCenterY - ch * 0.5 - offsetY;
-        if (localX + cw < 0 || localY + ch < 0 || localX > boardW || localY > boardH) continue;
+    if (
+      (startFp.startCol !== curFp.startCol || startFp.startRow !== curFp.startRow) &&
+      !findOccupiedBlocker(combatants, mover.id, anchorX, anchorY, moverSize, calibration)
+    ) {
+      const startWorldX = Math.round(originX + (startFp.startCol + moverSize * 0.5) * cw);
+      const startWorldY = Math.round(originY + (startFp.startRow + moverSize * 0.5) * ch);
+      const localX = startWorldX - (moverSize * cw) * 0.5 - offsetX;
+      const localY = startWorldY - (moverSize * ch) * 0.5 - offsetY;
+      if (localX + cw * moverSize >= 0 && localY + ch * moverSize >= 0 && localX <= boardW && localY <= boardH) {
         cells.push({
-          col: candStartCol,
-          row: candStartRow,
+          col: startFp.startCol,
+          row: startFp.startRow,
           localX,
           localY,
-          worldCenterX,
-          worldCenterY,
-          isStartCell: dc === 0 && dr === 0,
+          worldCenterX: startWorldX,
+          worldCenterY: startWorldY,
+          isStartCell: true,
         });
       }
     }
     return cells;
-  }, [mover, combatants, calibration, originX, originY, cw, ch, offsetX, offsetY, boardW, boardH]);
+  }, [mover, combatActive, combatants, calibration, originX, originY, cw, ch, offsetX, offsetY, boardW, boardH]);
+
+  const reachableKeySet = useMemo(
+    () => new Set(reachableCells.map((c) => `${c.col},${c.row}`)),
+    [reachableCells]
+  );
+
+  const canCommitCanvasMove = (tok: Combatant, destX: number, destY: number): boolean => {
+    const scaleFt = Math.max(1, calibration.scaleFeet || 10);
+    const isSpellLocked = Boolean(
+      combatActive && (tok.plannedAction?.type === 'spell' || tok.plannedAction?.type === 'turn_undead')
+    );
+
+    if (role === 'dm' && lockPlayerTokens && tok.isPc) return false;
+    if (combatActive && isSpellLocked) return false;
+
+    if (combatActive) {
+      const enforceRange = role === 'player' || lockPlayerTokens;
+      if (enforceRange) {
+        const allowedMov = Math.max(0, (tok.movementRemaining || 0) + (tok.movementSpentThisRound || 0));
+        let maxCells = Math.floor(allowedMov / scaleFt);
+        if (tok.plannedAction?.type === 'retreat' && allowedMov > 0 && maxCells === 0 && tok.movementTotal >= scaleFt) {
+          maxCells = 1;
+        }
+        if (maxCells <= 0) return false;
+        const anchorX = typeof tok.roundStartX === 'number' ? tok.roundStartX : tok.x;
+        const anchorY = typeof tok.roundStartY === 'number' ? tok.roundStartY : tok.y;
+        return isGridMoveReachable({
+          fromX: anchorX,
+          fromY: anchorY,
+          toX: destX,
+          toY: destY,
+          gridSize: tok.gridSize,
+          maxCells,
+          combatants,
+          moverId: tok.id,
+          cal: calibration,
+          moverIsAlly: Boolean(tok.isPc || tok.isNpcAlly),
+        }).ok;
+      }
+
+      // Even with unlocked DM tokens during combat, living tokens cannot pass walls/bounds or overlap living tokens
+      if (!tok.isDead && tok.hp > 0) {
+        if (findOccupiedBlocker(combatants, tok.id, destX, destY, tok.gridSize, calibration)) return false;
+        return isGridMoveReachable({
+          fromX: tok.x,
+          fromY: tok.y,
+          toX: destX,
+          toY: destY,
+          gridSize: tok.gridSize,
+          maxCells: 200,
+          combatants,
+          moverId: tok.id,
+          cal: calibration,
+          moverIsAlly: Boolean(tok.isPc || tok.isNpcAlly),
+        }).ok;
+      }
+      return true;
+    }
+
+    // Out of combat: players move freely within connected unblocked map corridor; DM places within bounds
+    if (role === 'player') {
+      return isGridMoveReachable({
+        fromX: tok.x,
+        fromY: tok.y,
+        toX: destX,
+        toY: destY,
+        gridSize: tok.gridSize,
+        maxCells: 200,
+        combatants,
+        moverId: tok.id,
+        cal: calibration,
+        moverIsAlly: Boolean(tok.isPc || tok.isNpcAlly),
+      }).ok;
+    }
+
+    return true;
+  };
 
   const toWorldCoords = (clientX: number, clientY: number) => {
     const el = boardRef.current;
@@ -620,9 +718,14 @@ export const BattlemapCanvas: React.FC<BattlemapCanvasProps> = ({
       }
       const { wx, wy } = toWorldCoords(e.clientX, e.clientY);
       const draggedTok = combatants.find((c) => c.id === draggingId);
-      const padFactor = getTokenGridSize(draggedTok?.gridSize) * 0.4;
-      const clampedX = Math.max(offsetX + cw * padFactor, Math.min(offsetX + boardW - cw * padFactor, wx));
-      const clampedY = Math.max(offsetY + ch * padFactor, Math.min(offsetY + boardH - ch * padFactor, wy));
+      const size = getTokenGridSize(draggedTok?.gridSize);
+      const bounds = getMapGridBounds(calibration);
+      const minBoundX = Math.max(offsetX + cw * size * 0.4, bounds.minX + cw * size * 0.5);
+      const maxBoundX = Math.min(offsetX + boardW - cw * size * 0.4, bounds.maxX - cw * size * 0.5);
+      const minBoundY = Math.max(offsetY + ch * size * 0.4, bounds.minY + ch * size * 0.5);
+      const maxBoundY = Math.min(offsetY + boardH - ch * size * 0.4, bounds.maxY - ch * size * 0.5);
+      const clampedX = Math.max(minBoundX, Math.min(Math.max(minBoundX, maxBoundX), wx));
+      const clampedY = Math.max(minBoundY, Math.min(Math.max(minBoundY, maxBoundY), wy));
       dragPosRef.current = { x: clampedX, y: clampedY };
       const orig = dragStartRef.current || { x: clampedX, y: clampedY };
       setDragPreview({ id: draggingId, x: clampedX, y: clampedY, dx: clampedX - orig.x, dy: clampedY - orig.y });
@@ -693,7 +796,9 @@ export const BattlemapCanvas: React.FC<BattlemapCanvasProps> = ({
               const clampedX = Math.max(offsetX + cw * padFactor, Math.min(offsetX + boardW - cw * padFactor, t.x + dx));
               const clampedY = Math.max(offsetY + ch * padFactor, Math.min(offsetY + boardH - ch * padFactor, t.y + dy));
               const nextPos = snapWorld(clampedX, clampedY, t.gridSize);
-              moves.push({ id, x: nextPos.x, y: nextPos.y });
+              if (canCommitCanvasMove(t, nextPos.x, nextPos.y)) {
+                moves.push({ id, x: nextPos.x, y: nextPos.y });
+              }
             }
           });
           if (moves.length > 0) {
@@ -703,8 +808,21 @@ export const BattlemapCanvas: React.FC<BattlemapCanvasProps> = ({
               moves.forEach((m) => onMoveToken(m.id, m.x, m.y));
             }
           }
-        } else if (onMoveToken && !(role === 'dm' && lockPlayerTokens && origTok?.isPc)) {
-          onMoveToken(draggingId, snapped.x, snapped.y);
+        } else if (onMoveToken && origTok && canCommitCanvasMove(origTok, snapped.x, snapped.y)) {
+          if (
+            !(
+              combatActive &&
+              calibration.snapToGrid &&
+              mover &&
+              origTok.id === mover.id &&
+              (() => {
+                const fp = getTokenFootprint(snapped.x, snapped.y, origTok.gridSize, calibration);
+                return !reachableKeySet.has(`${fp.startCol},${fp.startRow}`);
+              })()
+            )
+          ) {
+            onMoveToken(draggingId, snapped.x, snapped.y);
+          }
         }
       }
       setDraggingId(null);
@@ -721,7 +839,7 @@ export const BattlemapCanvas: React.FC<BattlemapCanvasProps> = ({
         const mv = pendingCellMoveRef.current;
         pendingCellMoveRef.current = null;
         const mvTok = combatants.find((c) => c.id === mv.moverId);
-        if (!(role === 'dm' && lockPlayerTokens && mvTok?.isPc)) {
+        if (mvTok && canCommitCanvasMove(mvTok, mv.x, mv.y)) {
           onMoveToken(mv.moverId, mv.x, mv.y);
         }
         return;
@@ -748,7 +866,9 @@ export const BattlemapCanvas: React.FC<BattlemapCanvasProps> = ({
               const clampedX = Math.max(offsetX + cw * padFactor, Math.min(offsetX + boardW - cw * padFactor, t.x + dx));
               const clampedY = Math.max(offsetY + ch * padFactor, Math.min(offsetY + boardH - ch * padFactor, t.y + dy));
               const nextPos = snapWorld(clampedX, clampedY, t.gridSize);
-              moves.push({ id: t.id, x: nextPos.x, y: nextPos.y });
+              if (canCommitCanvasMove(t, nextPos.x, nextPos.y)) {
+                moves.push({ id: t.id, x: nextPos.x, y: nextPos.y });
+              }
             });
             if (moves.length > 0) {
               if (onMoveTokensBatch) {
@@ -773,8 +893,22 @@ export const BattlemapCanvas: React.FC<BattlemapCanvasProps> = ({
             const clampedX = Math.max(offsetX + cw * padFactor, Math.min(offsetX + boardW - cw * padFactor, wx));
             const clampedY = Math.max(offsetY + ch * padFactor, Math.min(offsetY + boardH - ch * padFactor, wy));
             const snapped = snapWorld(clampedX, clampedY, targetTok.gridSize);
-            if (snapped.x !== targetTok.x || snapped.y !== targetTok.y) {
-              onMoveToken(targetTok.id, snapped.x, snapped.y);
+            if ((snapped.x !== targetTok.x || snapped.y !== targetTok.y) && canCommitCanvasMove(targetTok, snapped.x, snapped.y)) {
+              if (
+                !(
+                  combatActive &&
+                  lockPlayerTokens &&
+                  calibration.snapToGrid &&
+                  mover &&
+                  targetTok.id === mover.id &&
+                  (() => {
+                    const fp = getTokenFootprint(snapped.x, snapped.y, targetTok.gridSize, calibration);
+                    return !reachableKeySet.has(`${fp.startCol},${fp.startRow}`);
+                  })()
+                )
+              ) {
+                onMoveToken(targetTok.id, snapped.x, snapped.y);
+              }
             }
             return;
           }
@@ -788,11 +922,7 @@ export const BattlemapCanvas: React.FC<BattlemapCanvasProps> = ({
         const clampedX = Math.max(offsetX + cw * padFactor, Math.min(offsetX + boardW - cw * padFactor, wx));
         const clampedY = Math.max(offsetY + ch * padFactor, Math.min(offsetY + boardH - ch * padFactor, wy));
         const snapped = snapWorld(clampedX, clampedY, mover.gridSize);
-        if (
-          (snapped.x !== mover.x || snapped.y !== mover.y) &&
-          !findOccupiedBlocker(combatants, mover.id, snapped.x, snapped.y, mover.gridSize, calibration) &&
-          !isFootprintMoveBlockedByMap(mover.x, mover.y, snapped.x, snapped.y, mover.gridSize, calibration)
-        ) {
+        if ((snapped.x !== mover.x || snapped.y !== mover.y) && canCommitCanvasMove(mover, snapped.x, snapped.y)) {
           onMoveToken(mover.id, snapped.x, snapped.y);
         }
         return;
@@ -1226,8 +1356,10 @@ export const BattlemapCanvas: React.FC<BattlemapCanvasProps> = ({
               const perpX = -dirY;
               const perpY = dirX;
 
-              const fillColor = 'rgba(239, 68, 68, 0.22)';
-              const strokeColor = 'rgba(220, 38, 38, 0.88)';
+              const isAlly = aoePreview.tone === 'ally';
+              const fillColor = isAlly ? 'rgba(14, 165, 233, 0.22)' : 'rgba(239, 68, 68, 0.22)';
+              const strokeColor = isAlly ? 'rgba(2, 132, 199, 0.92)' : 'rgba(220, 38, 38, 0.88)';
+              const guideColor = isAlly ? 'rgba(2, 132, 199, 0.55)' : 'rgba(220, 38, 38, 0.55)';
               const strokeW = Math.max(1.6, cw * 0.055);
               let labelX = axLocal;
               let labelY = ayLocal - Math.max(14, cw * 0.45);
@@ -1238,30 +1370,36 @@ export const BattlemapCanvas: React.FC<BattlemapCanvasProps> = ({
                 labelX = oxLocal;
                 labelY = oyLocal - rPx - 8;
                 shapeEl = (
-                  <circle
-                    cx={oxLocal}
-                    cy={oyLocal}
-                    r={rPx}
-                    fill={fillColor}
-                    stroke={strokeColor}
-                    strokeWidth={strokeW}
-                    strokeDasharray="6 4"
-                  />
+                  <>
+                    <circle
+                      cx={oxLocal}
+                      cy={oyLocal}
+                      r={rPx}
+                      fill={fillColor}
+                      stroke={strokeColor}
+                      strokeWidth={strokeW}
+                      strokeDasharray="6 4"
+                    />
+                    <line x1={oxLocal} y1={oyLocal} x2={oxLocal + rPx} y2={oyLocal} stroke={guideColor} strokeWidth={1.2} strokeDasharray="3 3" />
+                  </>
                 );
               } else if (aoePreview.shape === 'sphere') {
                 const rPx = Math.max(cw * 0.5, (aoePreview.radiusFt || 20) * pxPerFt);
                 labelX = axLocal;
                 labelY = ayLocal - rPx - 8;
                 shapeEl = (
-                  <circle
-                    cx={axLocal}
-                    cy={ayLocal}
-                    r={rPx}
-                    fill={fillColor}
-                    stroke={strokeColor}
-                    strokeWidth={strokeW}
-                    strokeDasharray="6 4"
-                  />
+                  <>
+                    <circle
+                      cx={axLocal}
+                      cy={ayLocal}
+                      r={rPx}
+                      fill={fillColor}
+                      stroke={strokeColor}
+                      strokeWidth={strokeW}
+                      strokeDasharray="6 4"
+                    />
+                    <line x1={axLocal} y1={ayLocal} x2={axLocal + rPx} y2={ayLocal} stroke={guideColor} strokeWidth={1.2} strokeDasharray="3 3" />
+                  </>
                 );
               } else if (aoePreview.shape === 'line') {
                 const lenPx = (aoePreview.rangeFt || 60) * pxPerFt + casterRadius;
@@ -1275,13 +1413,16 @@ export const BattlemapCanvas: React.FC<BattlemapCanvasProps> = ({
                 labelX = oxLocal + dirX * Math.min(lenPx * 0.5, Math.max(cw * 2, dist));
                 labelY = oyLocal + dirY * Math.min(lenPx * 0.5, Math.max(cw * 2, dist)) - halfW - 10;
                 shapeEl = (
-                  <polygon
-                    points={`${p1} ${p2} ${p3} ${p4}`}
-                    fill={fillColor}
-                    stroke={strokeColor}
-                    strokeWidth={strokeW}
-                    strokeDasharray="6 3"
-                  />
+                  <>
+                    <polygon
+                      points={`${p1} ${p2} ${p3} ${p4}`}
+                      fill={fillColor}
+                      stroke={strokeColor}
+                      strokeWidth={strokeW}
+                      strokeDasharray="6 3"
+                    />
+                    <line x1={oxLocal} y1={oyLocal} x2={endX} y2={endY} stroke={guideColor} strokeWidth={1.2} strokeDasharray="3 3" />
+                  </>
                 );
               } else if (aoePreview.shape === 'cone') {
                 const lenPx = (aoePreview.rangeFt || 60) * pxPerFt + casterRadius;
@@ -1294,13 +1435,16 @@ export const BattlemapCanvas: React.FC<BattlemapCanvasProps> = ({
                 labelX = oxLocal + dirX * Math.min(lenPx * 0.55, Math.max(cw * 2, dist));
                 labelY = oyLocal + dirY * Math.min(lenPx * 0.55, Math.max(cw * 2, dist)) - 12;
                 shapeEl = (
-                  <polygon
-                    points={`${tip} ${c1} ${c2}`}
-                    fill={fillColor}
-                    stroke={strokeColor}
-                    strokeWidth={strokeW}
-                    strokeDasharray="6 3"
-                  />
+                  <>
+                    <polygon
+                      points={`${tip} ${c1} ${c2}`}
+                      fill={fillColor}
+                      stroke={strokeColor}
+                      strokeWidth={strokeW}
+                      strokeDasharray="6 3"
+                    />
+                    <line x1={oxLocal} y1={oyLocal} x2={endX} y2={endY} stroke={guideColor} strokeWidth={1.2} strokeDasharray="3 3" />
+                  </>
                 );
               } else {
                 const rPx = Math.max(16, cw * 0.65);
@@ -1579,8 +1723,8 @@ export const BattlemapCanvas: React.FC<BattlemapCanvasProps> = ({
 
               const tokens = combatants.map((c) => {
                 if (c.hasFled) return null;
-                if (!c.isPc && c.isFleeing && (c.isDead || combatActive === false)) return null;
-                if (role === 'player' && !c.isRevealed && !c.isPc) return null;
+                if (!c.isPc && !c.isNpcAlly && c.isFleeing && (c.isDead || combatActive === false)) return null;
+                if (role === 'player' && !c.isRevealed && !c.isPc && !c.isNpcAlly) return null;
                 const isGroupSelected = role === 'dm' && selectedTokenIds.has(c.id) && !(lockPlayerTokens && c.isPc);
                 const isGroupDragging = Boolean(
                   dragPreview &&
@@ -1602,11 +1746,24 @@ export const BattlemapCanvas: React.FC<BattlemapCanvasProps> = ({
                 const isActive = c.id === activeCombatantId;
                 const isTarget = c.id === selectedTargetId;
                 const isFallen = c.isDead || c.hp <= 0 || Boolean(c.isAtDeathsDoor);
+                const isSpellLocked = Boolean(
+                  combatActive && (c.plannedAction?.type === 'spell' || c.plannedAction?.type === 'turn_undead')
+                );
+                const showSpellHalo = Boolean(
+                  combatActive &&
+                    !isFallen &&
+                    c.plannedAction?.type === 'spell' &&
+                    (role === 'dm' || !hidePlayerTargets || isSelf || c.isPc || c.isNpcAlly)
+                );
+                const dmMovAvail = (c.movementRemaining || 0) + (c.movementSpentThisRound || 0);
                 const canDragThis =
                   !rulerMode &&
                   !boxSelectMode &&
-                  ((role === 'dm' && (!c.isPc || !lockPlayerTokens)) ||
-                    (role === 'player' && isSelf && canMove && (combatActive === false || canActNow) && !isFallen));
+                  ((role === 'dm' &&
+                    (!lockPlayerTokens
+                      ? !combatActive || !isSpellLocked
+                      : !c.isPc && !isFallen && !isSpellLocked && dmMovAvail > 0)) ||
+                    (role === 'player' && isSelf && canMove && (combatActive === false || (canActNow && !isSpellLocked)) && !isFallen));
 
                 const myColor = combatantColorMap.get(c.id) || COMBATANT_PALETTE[0];
                 const incomingRings = targetRingsById.get(c.id) || [];
@@ -1620,7 +1777,7 @@ export const BattlemapCanvas: React.FC<BattlemapCanvasProps> = ({
                 const hpPct = isFallen ? 0 : Math.max(0, c.hp) / safeMaxHp;
                 const hpBg = isFallen ? '#7f1d1d' : hpPct >= 0.67 ? '#1b5e20' : hpPct >= 0.34 ? '#eab308' : '#b71c1c';
                 const hpFg = !isFallen && hpPct >= 0.34 && hpPct < 0.67 ? '#111111' : '#ffffff';
-                const hpBadgeText = c.isPc && isFallen ? 'MUERTO' : `${c.hp}/${c.maxHp}`;
+                const hpBadgeText = (c.isPc || c.isNpcAlly) && isFallen ? 'MUERTO' : `${c.hp}/${c.maxHp}`;
 
                 const resolvedPortraitUrl =
                   c.portraitUrl !== undefined
@@ -1647,6 +1804,27 @@ export const BattlemapCanvas: React.FC<BattlemapCanvasProps> = ({
                       zIndex: isGroupDragging ? 45 : isActive ? 35 : isSelf ? 32 : isFallen ? 10 : isGroupSelected ? 30 : incomingRings.length > 0 ? 28 : 22,
                     }}
                   >
+                    {/* Spellcaster aura halo */}
+                    {showSpellHalo && (
+                      <div
+                        title={`Lanzando conjuro: ${c.plannedAction?.spellName || 'Conjuro'}`}
+                        style={{
+                          position: 'absolute',
+                          left: '-7px',
+                          top: '-7px',
+                          right: '-7px',
+                          bottom: '-7px',
+                          borderRadius: '50%',
+                          border: isActive ? '3px solid #a855f7' : '2.5px dashed #9333ea',
+                          boxShadow: isActive
+                            ? '0 0 0 2px rgba(255,255,255,0.9), 0 0 16px rgba(168,85,247,0.95)'
+                            : '0 0 10px rgba(147,51,234,0.75)',
+                          pointerEvents: 'none',
+                          zIndex: 9,
+                        }}
+                      />
+                    )}
+
                     {/* Group selection halo ring */}
                     {isGroupSelected && (
                       <div
