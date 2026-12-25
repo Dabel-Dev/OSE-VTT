@@ -10,6 +10,7 @@ interface GridAlignModalProps {
   onChangeMapView?: (view: 'marked' | 'clean') => void;
   onClose: () => void;
   onSaveCalibration: (nextCal: GridCalibration) => void;
+  partyHasLightSource?: boolean;
   onSendSnippetToPlayers: (
     nextCal: GridCalibration,
     croppedSnippet: {
@@ -50,6 +51,7 @@ export const GridAlignModal: React.FC<GridAlignModalProps> = ({
   onChangeMapView,
   onClose,
   onSaveCalibration,
+  partyHasLightSource = true,
   onSendSnippetToPlayers,
 }) => {
   const [mode, setMode] = useState<'calibrate' | 'brush' | 'walls'>(initialMode);
@@ -1471,6 +1473,19 @@ export const GridAlignModal: React.FC<GridAlignModalProps> = ({
             ? `${walls.length} muros · ${collisionShapes.filter((s) => s.id !== '__col_base_rect__').length} zonas`
             : `${cal.gridColumns}×${cal.gridRows}`}
         </span>
+        {mode === 'brush' && (cal.lighting || 'lit') === 'dark' && (
+          <span
+            className="canvas-dims-badge"
+            style={{
+              background: partyHasLightSource ? '#052e16' : '#7f1d1d',
+              color: partyHasLightSource ? '#bbf7d0' : '#fecaca',
+              borderColor: partyHasLightSource ? '#22c55e' : '#ef4444',
+              fontSize: '0.72rem',
+            }}
+          >
+            {partyHasLightSource ? 'A oscuras · PJ con luz' : 'A oscuras · Sin luz PJ'}
+          </span>
+        )}
 
         {cal.playerUrl && (
           <button

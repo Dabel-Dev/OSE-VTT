@@ -999,6 +999,18 @@ input[type="checkbox"] {
   box-shadow: 0 10px 25px rgba(0, 0, 0, 0.8);
 }
 
+#dice-result-overlay.dice-overlay--transparent {
+  background: rgba(0, 0, 0, 0.72);
+}
+
+.dice-result-panel.dice-result-panel--transparent,
+body.edition-2026 .dice-result-panel.dice-result-panel--transparent {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  overflow-y: visible;
+}
+
 .dice-result-panel > * {
   flex-shrink: 0;
 }
@@ -2794,6 +2806,102 @@ input[type="checkbox"] {
   line-height: 1.1;
   white-space: nowrap;
   flex-shrink: 0;
+}
+
+.grid-tb-lighting-block {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px 9px;
+  margin-bottom: 2px;
+  background: #f8fafc;
+  border: 1px solid #cbd5e1;
+  border-radius: 4px;
+}
+
+.grid-tb-lighting-block.is-disabled {
+  opacity: 0.62;
+}
+
+.grid-tb-lighting-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-family: var(--font-heading);
+  font-size: 0.76rem;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  color: #0f172a;
+}
+
+.grid-tb-lighting-pills {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px;
+}
+
+.grid-tb-lighting-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 32px;
+  padding: 4px 6px;
+  font-family: var(--font-heading);
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: #334155;
+  background: #ffffff;
+  border: 1.5px solid #cbd5e1;
+  border-radius: 4px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.grid-tb-lighting-btn:hover:not(:disabled) {
+  background: #e2e8f0;
+  border-color: #64748b;
+}
+
+.grid-tb-lighting-btn:disabled {
+  cursor: not-allowed;
+}
+
+.grid-tb-lighting-btn.is-active-lit {
+  background: #fef3c7;
+  border-color: #b45309;
+  color: #78350f;
+}
+
+.grid-tb-lighting-btn.is-active-dark {
+  background: #0f172a;
+  border-color: #0f172a;
+  color: #f8fafc;
+}
+
+.grid-tb-dark-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 34px;
+  padding: 0 8px;
+  font-family: var(--font-heading);
+  font-size: 0.74rem;
+  font-weight: 700;
+  border-radius: 3px;
+  border: 1.5px solid #0f172a;
+  background: #0f172a;
+  color: #f8fafc;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.grid-tb-dark-pill.is-lit {
+  background: #fef3c7;
+  border-color: #b45309;
+  color: #78350f;
 }
 
 @media (max-width: 600px) {

@@ -923,6 +923,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                   coins: patch.coins ? { ...prev.coins, ...patch.coins } : prev.coins,
                   equipment: Array.isArray(patch.equipment) ? patch.equipment : prev.equipment,
                   spells: Array.isArray(patch.spells) ? patch.spells : prev.spells,
+                  activeEffects: Array.isArray(patch.activeEffects) ? patch.activeEffects : prev.activeEffects,
                   hpHistory: patch.hpHistory ? { ...prev.hpHistory, ...patch.hpHistory } : prev.hpHistory,
                 };
                 if (next.hp > 0) setDeadDismissed(false);
@@ -1342,63 +1343,69 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
   // =========================================================================
   const applyLocalTimeEffects = (turns: number, fromDM = false, alwaysOpenModal = false) => {
     const msgs: { cls: string; text: string }[] = [];
-    let activeTorch = char.torchActive;
-    let nextTorchTurns = char.torchTurns;
-    let activeLantern = char.lanternActive;
-    let nextLanternTurns = char.lanternTurns;
     const activeSpellSummaries: string[] = [];
+    const prev = charRef.current;
 
-    setChar((prev) => {
-      const nextEffects: ActiveEffect[] = [];
-      for (const eff of prev.activeEffects) {
-        if (eff.duration === null) {
-          nextEffects.push(eff);
-        } else {
-          const rem = eff.duration - turns;
-          if (rem > 0) {
-            activeSpellSummaries.push(`${eff.name} (${rem} T)`);
-            if (settings.earlyWarning && rem === 1) {
-              msgs.push({ cls: 'alert-msg-yellow', text: `Tu efecto "${eff.name}" se agotará al final del próximo turno.` });
-            }
-            nextEffects.push({ ...eff, duration: rem });
-          } else {
-            msgs.push({ cls: 'alert-msg-red', text: `El efecto "${eff.name}" ha expirado.` });
+    const nextEffects: ActiveEffect[] = [];
+    for (const eff of prev.activeEffects) {
+      if (eff.duration === null || eff.duration === undefined) {
+        nextEffects.push(eff);
+      } else if (eff.unit === 'rounds') {
+        msgs.push({ cls: 'alert-msg-red', text: `El efecto "${eff.name}" ha expirado.` });
+      } else {
+        const rem = eff.duration - turns;
+        if (rem > 0) {
+          activeSpellSummaries.push(`${eff.name} (${rem} T)`);
+          if (settings.earlyWarning && rem === 1) {
+            msgs.push({ cls: 'alert-msg-yellow', text: `Tu efecto "${eff.name}" se agotará al final del próximo turno.` });
           }
+          nextEffects.push({ ...eff, duration: rem });
+        } else {
+          msgs.push({ cls: 'alert-msg-red', text: `El efecto "${eff.name}" ha expirado.` });
         }
       }
+    }
 
-      let torchTurns = prev.torchTurns;
-      let torchActive = prev.torchActive;
-      if (torchActive) {
-        torchTurns -= turns;
-        if (torchTurns <= 0) {
-          torchActive = false;
-          torchTurns = 0;
-          msgs.push({ cls: 'alert-msg-red', text: '¡Tu antorcha se ha apagado!' });
-        } else if (settings.earlyWarning && torchTurns === 1) {
-          msgs.push({ cls: 'alert-msg-yellow', text: 'Tu antorcha parpadea (1 turno restante).' });
-        }
+    let torchTurns = prev.torchTurns;
+    let torchActive = prev.torchActive;
+    if (torchActive) {
+      torchTurns -= turns;
+      if (torchTurns <= 0) {
+        torchActive = false;
+        torchTurns = 0;
+        msgs.push({ cls: 'alert-msg-red', text: '¡Tu antorcha se ha apagado!' });
+      } else if (settings.earlyWarning && torchTurns === 1) {
+        msgs.push({ cls: 'alert-msg-yellow', text: 'Tu antorcha parpadea (1 turno restante).' });
       }
-      activeTorch = torchActive;
-      nextTorchTurns = torchTurns;
+    }
+    const activeTorch = torchActive;
+    const nextTorchTurns = torchTurns;
 
-      let lanternTurns = prev.lanternTurns;
-      let lanternActive = prev.lanternActive;
-      if (lanternActive) {
-        lanternTurns -= turns;
-        if (lanternTurns <= 0) {
-          lanternActive = false;
-          lanternTurns = 0;
-          msgs.push({ cls: 'alert-msg-red', text: '¡Tu linterna se ha quedado sin aceite!' });
-        } else if (settings.earlyWarning && lanternTurns <= 2) {
-          msgs.push({ cls: 'alert-msg-yellow', text: `Linterna con poco aceite (${lanternTurns}T).` });
-        }
+    let lanternTurns = prev.lanternTurns;
+    let lanternActive = prev.lanternActive;
+    if (lanternActive) {
+      lanternTurns -= turns;
+      if (lanternTurns <= 0) {
+        lanternActive = false;
+        lanternTurns = 0;
+        msgs.push({ cls: 'alert-msg-red', text: '¡Tu linterna se ha quedado sin aceite!' });
+      } else if (settings.earlyWarning && lanternTurns <= 2) {
+        msgs.push({ cls: 'alert-msg-yellow', text: `Linterna con poco aceite (${lanternTurns}T).` });
       }
-      activeLantern = lanternActive;
-      nextLanternTurns = lanternTurns;
+    }
+    const activeLantern = lanternActive;
+    const nextLanternTurns = lanternTurns;
 
-      return { ...prev, activeEffects: nextEffects, torchActive, torchTurns, lanternActive, lanternTurns };
-    });
+    const nextChar: CharacterState = {
+      ...prev,
+      activeEffects: nextEffects,
+      torchActive,
+      torchTurns,
+      lanternActive,
+      lanternTurns,
+    };
+    charRef.current = nextChar;
+    setChar(nextChar);
 
     if (sleepLockTurns > 0) {
       setSleepLockTurns((s) => Math.max(0, s - turns));
@@ -1432,7 +1439,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
       });
     }
 
-    if ((alwaysOpenModal || msgs.length > 0) && !fromDM) {
+    if (alwaysOpenModal || msgs.length > 0) {
       // Capture light summary hint if alwaysOpenModal
       void activeTorch;
       void nextTorchTurns;

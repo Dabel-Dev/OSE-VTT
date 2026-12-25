@@ -955,7 +955,7 @@ export const DiceOverlay: React.FC<DiceOverlayProps> = ({ narrative, combatants,
   const isVersus = Boolean(narrative.versusRolls);
 
   return (
-    <div id="dice-result-overlay">
+    <div id="dice-result-overlay" className={isVersus ? 'dice-overlay--transparent' : undefined}>
       {(!showPanel || !isVersus) && (
         <div id="dice-animation-container">
           {narrative.dice.map((d, idx) => (
@@ -966,17 +966,19 @@ export const DiceOverlay: React.FC<DiceOverlayProps> = ({ narrative, combatants,
 
       {showPanel && (
         <div
-          className={`dice-result-panel${duelOutcome ? ` dice-panel--${duelOutcome}` : ''}`}
+          className={`dice-result-panel${isVersus ? ' dice-result-panel--transparent' : ''}${duelOutcome ? ` dice-panel--${duelOutcome}` : ''}`}
           id="dice-result-panel"
           style={{
-            width: isVersus ? 'min(82vw, 350px)' : 'min(92vw, 440px)',
+            width: isVersus ? 'min(86vw, 350px)' : 'min(92vw, 440px)',
             maxWidth: isVersus ? '350px' : '440px',
-            padding: '12px',
+            padding: isVersus ? '8px' : '12px',
           }}
         >
           <h3
             style={{
-              borderBottom: '2px solid black',
+              borderBottom: isVersus ? '2px solid rgba(255, 255, 255, 0.45)' : '2px solid black',
+              color: isVersus ? '#ffffff' : undefined,
+              textShadow: isVersus ? '0 2px 8px rgba(0, 0, 0, 0.92)' : undefined,
               marginBottom: '4px',
               paddingBottom: '4px',
               fontSize: '1.16rem',
@@ -1001,7 +1003,7 @@ export const DiceOverlay: React.FC<DiceOverlayProps> = ({ narrative, combatants,
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                gap: '10px',
+                gap: '12px',
                 margin: '10px auto 12px',
                 padding: '6px 4px',
               }}
@@ -1032,8 +1034,9 @@ export const DiceOverlay: React.FC<DiceOverlayProps> = ({ narrative, combatants,
                       justifyContent: 'center',
                       fontFamily: 'var(--font-heading)',
                       fontWeight: 'bold',
-                      fontSize: '1rem',
-                      color: '#555',
+                      fontSize: '1.05rem',
+                      color: '#f3f4f6',
+                      textShadow: '0 2px 6px rgba(0, 0, 0, 0.92)',
                       letterSpacing: '0.05em',
                       paddingBottom: '18px',
                     }}
@@ -1041,7 +1044,7 @@ export const DiceOverlay: React.FC<DiceOverlayProps> = ({ narrative, combatants,
                     VS
                   </div>
                 ) : (
-                  <div key={idx} style={{ display: 'flex', justifyContent: 'center' }}>
+                  <div key={idx} style={{ display: 'flex', justifyContent: 'center', filter: 'drop-shadow(0 4px 10px rgba(0, 0, 0, 0.65))' }}>
                     <PolyhedralDie
                       die={{
                         faces: side.faces,
@@ -1081,9 +1084,11 @@ export const DiceOverlay: React.FC<DiceOverlayProps> = ({ narrative, combatants,
             )
           )}
 
-          <div id="result-breakdown">
-            {renderBreakdownLines(narrative.breakdown, Boolean(duelClash && hasFallInFinal))}
-          </div>
+          {!isVersus && (
+            <div id="result-breakdown">
+              {renderBreakdownLines(narrative.breakdown, Boolean(duelClash && hasFallInFinal))}
+            </div>
+          )}
           {!isRedundantDuelFinal && narrative.finalResult && (
             <div
               id="result-final"
@@ -1107,7 +1112,14 @@ export const DiceOverlay: React.FC<DiceOverlayProps> = ({ narrative, combatants,
           <button
             type="button"
             className="btn-action"
-            style={{ justifyContent: 'center', marginTop: '6px', fontSize: '1.05rem', padding: '8px', width: '100%' }}
+            style={{
+              justifyContent: 'center',
+              marginTop: '6px',
+              fontSize: '1.05rem',
+              padding: '8px',
+              width: '100%',
+              ...(isVersus ? { border: '1.5px solid rgba(255, 255, 255, 0.45)' } : {}),
+            }}
             onClick={onClose}
           >
             ACEPTAR

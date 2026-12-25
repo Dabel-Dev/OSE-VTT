@@ -428,6 +428,8 @@ export interface GridCalibration {
   partySpawn?: { x: number; y: number } | null;
   /** Prepared enemies/NPCs belonging specifically to this map */
   stagedTokens?: Combatant[];
+  /** Map lighting state selected by DM: 'lit' (iluminación propia) or 'dark' (a oscuras) */
+  lighting?: 'lit' | 'dark';
 }
 
 export interface GroundItem {

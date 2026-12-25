@@ -101,6 +101,10 @@ function buildBaseChar(player: ConnectedPlayer, fallbackEdition: RuleEdition): C
     level: player.level || 1,
     hp: player.hp,
     maxHp: Math.max(1, player.maxHp || 1),
+    torchActive: Boolean(player.torchActive),
+    torchTurns: typeof player.torchTurns === 'number' ? player.torchTurns : 6,
+    lanternActive: Boolean(player.lanternActive),
+    lanternTurns: typeof player.lanternTurns === 'number' ? player.lanternTurns : 0,
     equipment: (player.inventory || []).map((it, idx) => ({
       id: `eq_dm_${idx}_${Date.now()}`,
       name: it.n,
@@ -112,6 +116,9 @@ function buildBaseChar(player: ConnectedPlayer, fallbackEdition: RuleEdition): C
     wizardCompleted: true,
   };
 }
+
+const isMagicLightEffect = (name: string) =>
+  /(?:^|\b)luz(?:\s+continua)?(?:\b|$)/i.test(name) && !/oscuridad/i.test(name);
 
 export const PlayerSheetEditorModal: React.FC<PlayerSheetEditorModalProps> = ({
   open,
@@ -139,6 +146,7 @@ export const PlayerSheetEditorModal: React.FC<PlayerSheetEditorModalProps> = ({
   const [newItemName, setNewItemName] = useState<string>('');
   const [newItemWeight, setNewItemWeight] = useState<number>(10);
 
+  // Sync draft when modal opens or player switches
   useEffect(() => {
     if (!open) return;
     const base = buildBaseChar(player, edition);
@@ -250,12 +258,52 @@ export const PlayerSheetEditorModal: React.FC<PlayerSheetEditorModalProps> = ({
     }));
   };
 
+  const toggleMagicLight = (label: 'Luz' | 'Luz continua') => {
+    setDraft((prev) => {
+      const exists = prev.activeEffects.some((e) => e.name.toLowerCase() === label.toLowerCase());
+      if (exists) {
+        return {
+          ...prev,
+          activeEffects: prev.activeEffects.filter((e) => e.name.toLowerCase() !== label.toLowerCase()),
+        };
+      }
+      return {
+        ...prev,
+        activeEffects: [
+          ...prev.activeEffects,
+          {
+            id: `ef_light_${Date.now()}`,
+            name: label,
+            ac: 0,
+            atk: 0,
+            dmg: 0,
+            save: 0,
+            type: 'buff',
+            duration: label === 'Luz' ? Math.max(6, prev.level + 6) : null,
+            unit: 'turns',
+          },
+        ],
+      };
+    });
+  };
+
+  const hasAnyActiveLight =
+    (draft.torchActive && draft.torchTurns > 0) ||
+    (draft.lanternActive && draft.lanternTurns > 0) ||
+    draft.activeEffects.some((e) => isMagicLightEffect(e.name));
+
   const handleSave = () => {
     const finalChar: CharacterState = {
       ...draft,
       title: draft.title?.trim() || getClassTitle(draft.charClass, draft.level, effectiveEd),
+      torchActive: Boolean(draft.torchActive && draft.torchTurns > 0),
+      lanternActive: Boolean(draft.lanternActive && draft.lanternTurns > 0),
     };
-    const summary = `[ÁRBITRO EDITÓ FICHA] ${finalChar.name}: ${finalChar.charClass.toUpperCase()} Nv ${finalChar.level}, ${finalChar.hp}/${finalChar.maxHp} PG, ${finalChar.spells.length} conjuro(s), ${finalChar.equipment.length} objeto(s).`;
+    const lightParts: string[] = [];
+    if (finalChar.torchActive) lightParts.push(`Antorcha ${finalChar.torchTurns}T`);
+    if (finalChar.lanternActive) lightParts.push(`Linterna ${finalChar.lanternTurns}T`);
+    if (finalChar.activeEffects.some((e) => isMagicLightEffect(e.name))) lightParts.push('Luz mágica');
+    const summary = `[ÁRBITRO EDITÓ FICHA] ${finalChar.name}: ${finalChar.charClass.toUpperCase()} Nv ${finalChar.level}, ${finalChar.hp}/${finalChar.maxHp} PG, ${finalChar.spells.length} conjuro(s), ${finalChar.equipment.length} objeto(s)${lightParts.length ? ` · Luz: ${lightParts.join(', ')}` : ' · Sin luz'}.`;
     onApply(player.peerId, finalChar, summary);
   };
 
@@ -278,7 +326,7 @@ export const PlayerSheetEditorModal: React.FC<PlayerSheetEditorModalProps> = ({
       >
         <div className="modal-header" style={{ gap: '8px', alignItems: 'center' }}>
           <h3 style={{ color: 'white', margin: 0, flex: 1, fontSize: '0.96rem' }}>
-            EDITAR FICHA · {player.name.toUpperCase()}
+            FICHA COMPLETA · {player.name.toUpperCase()}
           </h3>
           <button type="button" className="btn-delete" onClick={onClose}>
             ✕
@@ -541,6 +589,217 @@ export const PlayerSheetEditorModal: React.FC<PlayerSheetEditorModalProps> = ({
                     0 PG
                   </button>
                 </div>
+                <div className="flex gap-4">
+                  {[-5, -1, 1, 5].map((delta) => (
+                    <button
+                      key={delta}
+                      type="button"
+                      className="hp-btn flex-1"
+                      onClick={() =>
+                        setDraft((p) => ({
+                          ...p,
+                          hp: Math.max(-10, Math.min(p.maxHp, p.hp + delta)),
+                        }))
+                      }
+                    >
+                      {delta > 0 ? `+${delta}` : delta} PG
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* FUENTES DE LUZ Y EFECTOS */}
+              <div
+                className="border padding-6 flex-col gap-6"
+                style={{
+                  background: hasAnyActiveLight ? '#fffbeb' : '#f8fafc',
+                  borderColor: hasAnyActiveLight ? '#b45309' : '#64748b',
+                }}
+              >
+                <div className="flex justify-between align-center flex-wrap gap-4">
+                  <span className="bold" style={{ fontSize: '0.78rem', fontFamily: 'var(--font-heading)' }}>
+                    FUENTES DE LUZ
+                  </span>
+                  <span
+                    className="trait-badge"
+                    style={{
+                      margin: 0,
+                      fontSize: '0.68rem',
+                      background: hasAnyActiveLight ? '#b45309' : '#334155',
+                      color: '#fff',
+                    }}
+                  >
+                    {hasAnyActiveLight ? 'ILUMINANDO' : 'A OSCURAS'}
+                  </span>
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
+                  {/* Antorcha */}
+                  <div className="border padding-4 bg-white flex-col gap-4">
+                    <div className="flex justify-between align-center gap-4">
+                      <span className="bold" style={{ fontSize: '0.74rem' }}>Antorcha</span>
+                      <button
+                        type="button"
+                        className="btn-action clickable btn-small"
+                        style={{
+                          padding: '2px 8px',
+                          fontSize: '0.7rem',
+                          background: draft.torchActive && draft.torchTurns > 0 ? '#e65100' : '#64748b',
+                          color: '#fff',
+                        }}
+                        onClick={() =>
+                          setDraft((p) => {
+                            if (p.torchActive) return { ...p, torchActive: false };
+                            const nextTurns = p.torchTurns > 0 ? p.torchTurns : 6;
+                            return { ...p, torchActive: true, torchTurns: nextTurns };
+                          })
+                        }
+                      >
+                        {draft.torchActive && draft.torchTurns > 0 ? 'Encendida' : 'Apagada'}
+                      </button>
+                    </div>
+                    <div className="flex align-center gap-4">
+                      <input
+                        type="number"
+                        className="dm-input"
+                        min={0}
+                        max={6}
+                        style={{ width: '54px', textAlign: 'center', padding: '2px 4px' }}
+                        value={draft.torchTurns}
+                        onChange={(e) => {
+                          const v = Math.max(0, Math.min(6, parseInt(e.target.value, 10) || 0));
+                          setDraft((p) => ({ ...p, torchTurns: v, torchActive: v > 0 ? p.torchActive : false }));
+                        }}
+                      />
+                      <span style={{ fontSize: '0.7rem', color: '#475569' }}>/ 6 T</span>
+                      <button
+                        type="button"
+                        className="btn-action clickable btn-small"
+                        style={{ marginLeft: 'auto', padding: '2px 6px', fontSize: '0.68rem' }}
+                        onClick={() => setDraft((p) => ({ ...p, torchTurns: 6 }))}
+                        title="Recargar antorcha a 6 turnos"
+                      >
+                        6T
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Linterna */}
+                  <div className="border padding-4 bg-white flex-col gap-4">
+                    <div className="flex justify-between align-center gap-4">
+                      <span className="bold" style={{ fontSize: '0.74rem' }}>Linterna</span>
+                      <button
+                        type="button"
+                        className="btn-action clickable btn-small"
+                        style={{
+                          padding: '2px 8px',
+                          fontSize: '0.7rem',
+                          background: draft.lanternActive && draft.lanternTurns > 0 ? '#b45309' : '#64748b',
+                          color: '#fff',
+                        }}
+                        onClick={() =>
+                          setDraft((p) => {
+                            if (p.lanternActive) return { ...p, lanternActive: false };
+                            const nextTurns = p.lanternTurns > 0 ? p.lanternTurns : 24;
+                            return { ...p, lanternActive: true, lanternTurns: nextTurns };
+                          })
+                        }
+                      >
+                        {draft.lanternActive && draft.lanternTurns > 0 ? 'Encendida' : 'Apagada'}
+                      </button>
+                    </div>
+                    <div className="flex align-center gap-4">
+                      <input
+                        type="number"
+                        className="dm-input"
+                        min={0}
+                        max={24}
+                        style={{ width: '54px', textAlign: 'center', padding: '2px 4px' }}
+                        value={draft.lanternTurns}
+                        onChange={(e) => {
+                          const v = Math.max(0, Math.min(24, parseInt(e.target.value, 10) || 0));
+                          setDraft((p) => ({ ...p, lanternTurns: v, lanternActive: v > 0 ? p.lanternActive : false }));
+                        }}
+                      />
+                      <span style={{ fontSize: '0.7rem', color: '#475569' }}>/ 24 T</span>
+                      <button
+                        type="button"
+                        className="btn-action clickable btn-small"
+                        style={{ marginLeft: 'auto', padding: '2px 6px', fontSize: '0.68rem' }}
+                        onClick={() => setDraft((p) => ({ ...p, lanternTurns: 24 }))}
+                        title="Recargar aceite de linterna a 24 turnos"
+                      >
+                        24T
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex gap-4 flex-wrap align-center">
+                  <span style={{ fontSize: '0.72rem', fontWeight: 700, color: '#334155' }}>Luz mágica:</span>
+                  {(['Luz', 'Luz continua'] as const).map((lbl) => {
+                    const active = draft.activeEffects.some((e) => e.name.toLowerCase() === lbl.toLowerCase());
+                    return (
+                      <button
+                        key={lbl}
+                        type="button"
+                        className="btn-action clickable btn-small"
+                        style={{
+                          padding: '2px 8px',
+                          fontSize: '0.7rem',
+                          background: active ? '#15803d' : '#fff',
+                          color: active ? '#fff' : '#0f172a',
+                          border: active ? '1.5px solid #14532d' : '1.5px solid #64748b',
+                        }}
+                        onClick={() => toggleMagicLight(lbl)}
+                      >
+                        {active ? `✓ ${lbl}` : `+ ${lbl}`}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {draft.activeEffects.length > 0 && (
+                  <div className="flex gap-4 flex-wrap pt-2 border-top">
+                    {draft.activeEffects.map((ef) => (
+                      <span
+                        key={ef.id}
+                        className="trait-badge"
+                        style={{
+                          margin: 0,
+                          fontSize: '0.68rem',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '4px',
+                          background: ef.type === 'debuff' ? '#880000' : '#1b5e20',
+                        }}
+                      >
+                        {ef.name}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDraft((p) => ({
+                              ...p,
+                              activeEffects: p.activeEffects.filter((x) => x.id !== ef.id),
+                            }))
+                          }
+                          style={{
+                            background: 'transparent',
+                            border: 'none',
+                            color: '#fff',
+                            cursor: 'pointer',
+                            padding: 0,
+                            fontSize: '0.72rem',
+                            lineHeight: 1,
+                          }}
+                          title="Quitar efecto"
+                        >
+                          ✕
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
               </div>
 
               {/* ATRIBUTOS */}

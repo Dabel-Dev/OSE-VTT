@@ -205,6 +205,7 @@ const DEFAULT_GRID: GridCalibration = {
   scaleFeet: 10,
   fogEnabled: false,
   fogShapes: [],
+  lighting: 'lit',
 };
 
 const CATEGORIES = [
@@ -487,6 +488,7 @@ type SavedMapCalibrationFields = Pick<
   | 'collisionDefaultBlocked'
   | 'partySpawn'
   | 'stagedTokens'
+  | 'lighting'
 >;
 
 interface MapRuntimeSceneState {
@@ -517,6 +519,7 @@ function extractPersistableCalibration(cal: GridCalibration): SavedMapCalibratio
     walls: Array.isArray(cal.walls) ? [...cal.walls] : [],
     collisionShapes: Array.isArray(cal.collisionShapes) ? [...cal.collisionShapes] : [],
     collisionDefaultBlocked: Boolean(cal.collisionDefaultBlocked),
+    lighting: cal.lighting === 'dark' ? 'dark' : 'lit',
     ...(cal.partySpawn ? { partySpawn: { x: cal.partySpawn.x, y: cal.partySpawn.y } } : {}),
     ...(Array.isArray(cal.stagedTokens) ? { stagedTokens: cal.stagedTokens.map((t) => ({ ...t })) } : {}),
   };
@@ -2078,6 +2081,181 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
   // =========================================================================
   // TIME TRACKER & RANDOM ENCOUNTERS
   // =========================================================================
+  const advancePartyTimeResources = (
+    turnsToAdd: number,
+    alerts: { cls: string; text: string }[]
+  ) => {
+    const currentPlayers = playersRef.current;
+    const peerIds = Object.keys(currentPlayers);
+    if (peerIds.length === 0) return;
+
+    const nextPlayers: Record<string, ConnectedPlayer> = { ...currentPlayers };
+    const effectsByPeer = new Map<string, ActiveEffect[]>();
+    const asleepByPeer = new Map<string, boolean>();
+    let anyChanged = false;
+
+    for (const peerId of peerIds) {
+      const p = currentPlayers[peerId];
+      if (!p) continue;
+      let changed = false;
+
+      let torchActive = Boolean(p.torchActive);
+      let torchTurns = typeof p.torchTurns === 'number' ? p.torchTurns : 0;
+      if (torchActive && torchTurns > 0) {
+        torchTurns = Math.max(0, torchTurns - turnsToAdd);
+        changed = true;
+        if (torchTurns <= 0) {
+          torchActive = false;
+          torchTurns = 0;
+          alerts.push({ cls: 'alert-msg-red', text: `¡La antorcha de ${p.name} se ha apagado!` });
+          addLog(`[LUZ] ¡La antorcha de ${p.name} se ha apagado!`, 'sys-msg');
+        } else if (settings.earlyWarning && torchTurns === 1) {
+          alerts.push({ cls: 'alert-msg-yellow', text: `La antorcha de ${p.name} parpadea (1 turno restante).` });
+        }
+      } else if (torchActive && torchTurns <= 0) {
+        torchActive = false;
+        torchTurns = 0;
+        changed = true;
+      }
+
+      let lanternActive = Boolean(p.lanternActive);
+      let lanternTurns = typeof p.lanternTurns === 'number' ? p.lanternTurns : 0;
+      if (lanternActive && lanternTurns > 0) {
+        lanternTurns = Math.max(0, lanternTurns - turnsToAdd);
+        changed = true;
+        if (lanternTurns <= 0) {
+          lanternActive = false;
+          lanternTurns = 0;
+          alerts.push({ cls: 'alert-msg-red', text: `¡La linterna de ${p.name} se ha quedado sin aceite!` });
+          addLog(`[LUZ] ¡La linterna de ${p.name} se ha quedado sin aceite!`, 'sys-msg');
+        } else if (settings.earlyWarning && lanternTurns <= 2) {
+          alerts.push({ cls: 'alert-msg-yellow', text: `Linterna de ${p.name} con poco aceite (${lanternTurns}T).` });
+        }
+      } else if (lanternActive && lanternTurns <= 0) {
+        lanternActive = false;
+        lanternTurns = 0;
+        changed = true;
+      }
+
+      const sourceEffects: ActiveEffect[] = Array.isArray(p.effects)
+        ? p.effects
+        : Array.isArray(p.savedSnapshot?.activeEffects)
+          ? p.savedSnapshot.activeEffects
+          : [];
+      const nextEffects: ActiveEffect[] = [];
+      for (const eff of sourceEffects) {
+        if (eff.duration === null || eff.duration === undefined) {
+          nextEffects.push(eff);
+        } else if (eff.unit === 'rounds') {
+          changed = true;
+          alerts.push({ cls: 'alert-msg-red', text: `El efecto «${eff.name}» de ${p.name} ha expirado.` });
+          addLog(`[EFECTO] «${eff.name}» de ${p.name} ha expirado.`, 'sys-msg');
+        } else {
+          const rem = eff.duration - turnsToAdd;
+          changed = true;
+          if (rem > 0) {
+            if (settings.earlyWarning && rem === 1) {
+              alerts.push({ cls: 'alert-msg-yellow', text: `El efecto «${eff.name}» de ${p.name} se agotará el próximo turno.` });
+            }
+            nextEffects.push({ ...eff, duration: rem });
+          } else {
+            alerts.push({ cls: 'alert-msg-red', text: `El efecto «${eff.name}» de ${p.name} ha expirado.` });
+            addLog(`[EFECTO] «${eff.name}» de ${p.name} ha expirado.`, 'sys-msg');
+          }
+        }
+      }
+
+      let isAsleep = Boolean(p.isAsleep);
+      let sleepTurnsLeft = typeof p.sleepTurnsLeft === 'number' ? p.sleepTurnsLeft : 0;
+      if (isAsleep) {
+        sleepTurnsLeft = Math.max(0, sleepTurnsLeft - turnsToAdd);
+        changed = true;
+        if (sleepTurnsLeft <= 0) {
+          isAsleep = false;
+          sleepTurnsLeft = 0;
+          alerts.push({ cls: 'alert-msg-yellow', text: `${p.name} se ha despertado.` });
+        }
+      }
+
+      if (changed) {
+        anyChanged = true;
+        effectsByPeer.set(peerId, nextEffects);
+        asleepByPeer.set(peerId, isAsleep);
+        nextPlayers[peerId] = {
+          ...p,
+          torchActive,
+          torchTurns,
+          lanternActive,
+          lanternTurns,
+          effects: nextEffects,
+          isAsleep,
+          sleepTurnsLeft,
+          savedSnapshot: p.savedSnapshot
+            ? {
+                ...p.savedSnapshot,
+                torchActive,
+                torchTurns,
+                lanternActive,
+                lanternTurns,
+                activeEffects: nextEffects,
+              }
+            : p.savedSnapshot,
+        };
+      }
+    }
+
+    if (anyChanged) {
+      playersRef.current = nextPlayers;
+      setPlayers(nextPlayers);
+      const nextCombatants = combatantsRef.current.map((c) => {
+        if (!c.isPc || !c.peerId) return c;
+        if (!effectsByPeer.has(c.peerId)) return c;
+        return {
+          ...c,
+          effects: effectsByPeer.get(c.peerId) || [],
+          isAsleep: asleepByPeer.get(c.peerId) ?? c.isAsleep,
+        };
+      });
+      combatantsRef.current = nextCombatants;
+      setCombatants(nextCombatants);
+    }
+  };
+
+  const extinguishAllTorches = (sourceLabel: string): string[] => {
+    const currentPlayers = playersRef.current;
+    const extinguishedNames: string[] = [];
+    const nextPlayers: Record<string, ConnectedPlayer> = { ...currentPlayers };
+
+    for (const [peerId, p] of Object.entries(currentPlayers)) {
+      if (!p || !p.torchActive) continue;
+      extinguishedNames.push(p.name);
+      nextPlayers[peerId] = {
+        ...p,
+        torchActive: false,
+        savedSnapshot: p.savedSnapshot ? { ...p.savedSnapshot, torchActive: false } : p.savedSnapshot,
+      };
+      if (!peerId.startsWith('bot_')) {
+        hostRef.current?.sendTo(peerId, {
+          type: 'DM_APPLY_SHEET_EDIT',
+          payload: {
+            patch: { torchActive: false },
+            message: `${sourceLabel}: ¡Tu antorcha se ha apagado! Puedes volver a encenderla si aún le quedan turnos (${p.torchTurns || 0}T).`,
+          },
+        });
+      }
+    }
+
+    if (extinguishedNames.length > 0) {
+      playersRef.current = nextPlayers;
+      setPlayers(nextPlayers);
+      addLog(`[ANTORCHAS APAGADAS · ${sourceLabel}] Se apagan las antorchas de: ${extinguishedNames.join(', ')}.`, 'alert-msg');
+    } else {
+      addLog(`[${sourceLabel}] Ningún PJ llevaba una antorcha encendida.`, 'sys-msg');
+    }
+
+    return extinguishedNames;
+  };
+
   const masterAdvanceTime = (minutesToAdd: number, isRest = false, showModal = false) => {
     const turnsToAdd = Math.max(1, Math.round(minutesToAdd / 10));
     const alerts: { cls: string; text: string }[] = [];
@@ -2101,6 +2279,9 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
     } else {
       alerts.push({ cls: 'alert-msg-yellow', text: 'Se ha realizado un Descanso Corto (+10 min). La fatiga se ha restablecido a 0.' });
     }
+
+    // Consume torches, lantern oil, sleep and turn-based spells/effects immediately on DM state
+    advancePartyTimeResources(turnsToAdd, alerts);
 
     let triggerEncounterCheck = false;
     if (!isRest && settings.encounterFreq > 0 && nextEncCounter >= settings.encounterFreq) {
@@ -2128,7 +2309,7 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
     });
 
     addLog(
-      `[RELOJ] ${isRest ? 'Descanso (10 min)' : `+${minutesToAdd} min`} → Día ${d}, ${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')} (Fatiga ${nextFatigue}/6).`,
+      `[RELOJ] ${isRest ? 'Descanso (10 min)' : `+${minutesToAdd} min (${turnsToAdd} T)`} → Día ${d}, ${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')} (Fatiga ${nextFatigue}/6).`,
       'sys-msg'
     );
 
@@ -2146,7 +2327,7 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
   const masterLongRest = () => {
     setDialog({
       title: 'DESCANSO LARGO (8 HORAS)',
-      message: '¿Avanzar el reloj grupal 8 horas (48 turnos)? Se reseteará la fatiga a 0/6 y se sincronizará con los jugadores.',
+      message: '¿Avanzar el reloj grupal 8 horas (48 turnos)? Se reseteará la fatiga a 0/6, se consumirán las luces/conjuros activos y se sincronizará con los jugadores.',
       mode: 'confirm',
       onConfirm: () => {
         const nextClock = { ...masterClock };
@@ -2154,12 +2335,18 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
         let d = nextClock.day + Math.floor(h / 24);
         h = h % 24;
         const updated: MasterClock = { day: d, hour: h, minute: nextClock.minute, fatigue: 0, encounterCounter: 0 };
+        const alerts: { cls: string; text: string }[] = [];
+        advancePartyTimeResources(48, alerts);
         setMasterClock(updated);
         hostRef.current?.broadcast({
           type: 'TIME_SYNC',
           payload: { masterClock: updated, advanceByTurns: 48 },
         });
-        addLog(`[RELOJ] Descanso largo (8 horas) → Día ${d}, ${String(h).padStart(2, '0')}:${String(nextClock.minute).padStart(2, '0')}.`, 'sys-msg');
+        addLog(`[RELOJ] Descanso largo (8 horas / 48 T) → Día ${d}, ${String(h).padStart(2, '0')}:${String(nextClock.minute).padStart(2, '0')}.`, 'sys-msg');
+        if (alerts.length > 0) {
+          setTurnAlertMessages(alerts);
+          setShowTurnAlertModal(true);
+        }
       },
     });
   };
@@ -2899,8 +3086,13 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
           fatigue: 0,
           weightMo: enc.totalWeightMo,
           isConnected: true,
+          torchActive: Boolean(ch.torchActive),
+          torchTurns: typeof ch.torchTurns === 'number' ? ch.torchTurns : 6,
+          lanternActive: Boolean(ch.lanternActive),
+          lanternTurns: typeof ch.lanternTurns === 'number' ? ch.lanternTurns : 0,
           inventory: ch.equipment.map((eq) => ({ n: eq.name, w: eq.weight, equipped: eq.equipped })),
           spells: ch.spells,
+          effects: ch.activeEffects || [],
           savedSnapshot: ch,
           portraitUrl: entry.portraitUrl,
         };
@@ -2981,8 +3173,13 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
         fatigue: 0,
         weightMo: d.inventory.reduce((sum, it) => sum + it.w, 0),
         isConnected: true,
+        torchActive: false,
+        torchTurns: 6,
+        lanternActive: false,
+        lanternTurns: 0,
         inventory: d.inventory,
         spells: d.spells,
+        effects: [],
       };
       const pos = gridCalRef.current.partySpawn
         ? findSpawnCellNear(nextCombatants, gridCalRef.current.partySpawn, gridCalRef.current)
@@ -3116,6 +3313,11 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
             equipped: it.equipped,
           })),
           spells: normalizedChar.spells,
+          effects: normalizedChar.activeEffects || [],
+          torchActive: Boolean(normalizedChar.torchActive && (normalizedChar.torchTurns || 0) > 0),
+          torchTurns: typeof normalizedChar.torchTurns === 'number' ? normalizedChar.torchTurns : existing.torchTurns,
+          lanternActive: Boolean(normalizedChar.lanternActive && (normalizedChar.lanternTurns || 0) > 0),
+          lanternTurns: typeof normalizedChar.lanternTurns === 'number' ? normalizedChar.lanternTurns : existing.lanternTurns,
           savedSnapshot: normalizedChar,
         },
       };
@@ -3145,6 +3347,7 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
           explorationSpeedFeet: encInfo.explorationFt,
           movementTotal: nextSpeed,
           movementRemaining: Math.max(0, cap - c.movementSpentThisRound),
+          effects: normalizedChar.activeEffects || [],
         };
       })
     );
@@ -3162,6 +3365,49 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
     if (logMsg) {
       addLog(logMsg, 'sys-msg');
     }
+  };
+
+  const togglePlayerLight = (pl: ConnectedPlayer, kind: 'torch' | 'lantern') => {
+    const isTorch = kind === 'torch';
+    const curActive = Boolean(isTorch ? pl.torchActive : pl.lanternActive);
+    const curTurns = Number(isTorch ? pl.torchTurns : pl.lanternTurns) || 0;
+    const maxTurns = isTorch ? 6 : 24;
+    const nextActive = !curActive;
+    const nextTurns = nextActive ? (curTurns > 0 ? curTurns : maxTurns) : curTurns;
+
+    const patch: Partial<CharacterState> = isTorch
+      ? { torchActive: nextActive, torchTurns: nextTurns }
+      : { lanternActive: nextActive, lanternTurns: nextTurns };
+
+    setPlayers((prev) => {
+      const existing = prev[pl.peerId];
+      if (!existing) return prev;
+      return {
+        ...prev,
+        [pl.peerId]: {
+          ...existing,
+          ...(isTorch
+            ? { torchActive: nextActive, torchTurns: nextTurns }
+            : { lanternActive: nextActive, lanternTurns: nextTurns }),
+          savedSnapshot: existing.savedSnapshot ? { ...existing.savedSnapshot, ...patch } : existing.savedSnapshot,
+        },
+      };
+    });
+
+    if (!pl.peerId.startsWith('bot_')) {
+      hostRef.current?.sendTo(pl.peerId, {
+        type: 'DM_APPLY_SHEET_EDIT',
+        payload: {
+          patch,
+          silent: true,
+        },
+      });
+    }
+
+    addLog(
+      `[LUZ · ${pl.name}] ${isTorch ? 'Antorcha' : 'Linterna'} ${nextActive ? `encendida (${nextTurns}T)` : 'apagada'} por el Árbitro.`,
+      'sys-msg'
+    );
   };
 
   const quickLevelUpPlayer = (pl: ConnectedPlayer) => {
@@ -6102,6 +6348,7 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
           collisionDefaultBlocked: false,
           partySpawn: null,
           stagedTokens: undefined,
+          lighting: 'lit',
         };
         applyMapSceneTransition(prevCal, nextCal);
         setSnippet(null);
@@ -6139,11 +6386,22 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
     if (!tbl || tbl.events.length === 0) return;
     const picked = tbl.events[Math.floor(Math.random() * tbl.events.length)];
     addLog(`[TABLA · ${tbl.title}] ${picked.roll ? `(${picked.roll}) ` : ''}${picked.text}`, 'roll-msg');
+
+    const blowsOutTorches = /apaga(?:n)?\s+(?:todas\s+)?(?:las\s+)?antorchas/i.test(picked.text);
+    let extraNote = '';
+    if (blowsOutTorches) {
+      const affected = extinguishAllTorches('Viento malsano');
+      extraNote =
+        affected.length > 0
+          ? `\nEfecto aplicado: antorchas apagadas (${affected.join(', ')}).`
+          : '\nEfecto aplicado: ningún PJ llevaba antorchas encendidas.';
+    }
+
     broadcastNarrative({
       title: `ENCUENTRO: ${tbl.title}`,
-      breakdown: picked.roll ? `Entrada ${picked.roll}` : 'Tabla de zona',
+      breakdown: `${picked.roll ? `Entrada ${picked.roll}` : 'Tabla de zona'}${extraNote}`,
       finalResult: picked.text,
-      statusType: 'neutral',
+      statusType: blowsOutTorches ? 'failure' : 'neutral',
       dice: [],
     });
   };
@@ -6348,6 +6606,7 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
         walls: Array.isArray(merged.walls) ? [...merged.walls] : [],
         collisionShapes: Array.isArray(merged.collisionShapes) ? [...merged.collisionShapes] : [],
         collisionDefaultBlocked: Boolean(merged.collisionDefaultBlocked),
+        lighting: merged.lighting === 'dark' ? 'dark' : 'lit',
         partySpawn: saved?.partySpawn ?? mapEntry.calibration?.partySpawn ?? null,
         stagedTokens: Array.isArray(saved?.stagedTokens)
           ? saved.stagedTokens.map((t) => ({ ...t }))
@@ -6617,6 +6876,23 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
   // =========================================================================
   const connectedList = Object.values(players);
   const onlinePlayers = connectedList.filter((p) => p.isConnected);
+  const hasLightEffectName = (effectName?: string) =>
+    Boolean(
+      effectName &&
+        /(?:^|\b)(?:luz(?:\s+continua)?|antorcha|linterna|luz\s+solar)(?:\b|$)/i.test(effectName) &&
+        !/oscuridad/i.test(effectName)
+    );
+  const partyHasLightSource =
+    onlinePlayers.some(
+      (p) =>
+        p.hp > 0 &&
+        ((p.torchActive && (p.torchTurns || 0) > 0) ||
+          (p.lanternActive && (p.lanternTurns || 0) > 0) ||
+          (p.effects || []).some((ef) => hasLightEffectName(ef.name)))
+    ) ||
+    combatants.some(
+      (c) => c.isPc && !c.isDead && c.hp > 0 && (c.effects || []).some((ef) => hasLightEffectName(ef.name))
+    );
   const unrevealedCount = combatants.filter((c) => !c.isPc && !c.isRevealed && !c.isDead).length;
   const selectedUnrevealedEnemies = useMemo(() => {
     if (selectedMapTokenIds.length === 0) return [];
@@ -7056,7 +7332,7 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
                     if (first) setEditingSheetPeerId(first);
                   }}
                 >
-                  Nivel / Conjuros PJ
+                  Fichas de PJ
                 </button>
               )}
             </div>
@@ -7127,6 +7403,23 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
                       </span>
                       <span style={{ fontSize: '0.68rem', color: '#ccc' }}>
                         CA {acVal} · {p.speedFeet}’ · {p.weightMo}mo
+                        {((p.torchActive && (p.torchTurns || 0) > 0) ||
+                          (p.lanternActive && (p.lanternTurns || 0) > 0) ||
+                          (p.effects || []).some((ef) => hasLightEffectName(ef.name))) && (
+                          <span
+                            style={{
+                              marginLeft: '4px',
+                              padding: '0 4px',
+                              background: '#d97706',
+                              color: '#fff',
+                              fontWeight: 800,
+                              fontSize: '0.62rem',
+                              borderRadius: '2px',
+                            }}
+                          >
+                            LUZ
+                          </span>
+                        )}
                       </span>
                     </div>
                   </div>
@@ -7487,6 +7780,16 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
                     Sin mapa
                   </button>
                 )}
+                {gridCal.url && (gridCal.lighting || 'lit') === 'dark' && (
+                  <button
+                    type="button"
+                    className="grid-tb-dark-pill"
+                    onClick={() => setShowMapToolsMenu(true)}
+                    title="Mapa configurado a oscuras (puedes cambiarlo en opciones de mapa)"
+                  >
+                    A oscuras
+                  </button>
+                )}
                 {gridCal.playerUrl && (
                   <button
                     type="button"
@@ -7534,6 +7837,42 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
                 />
                 {showMapToolsMenu && (
                   <div className="grid-tb-dropdown-menu" role="menu">
+                    <div className={`grid-tb-lighting-block${!gridCal.url ? ' is-disabled' : ''}`}>
+                      <div className="grid-tb-lighting-header">
+                        <span>ILUMINACIÓN DEL MAPA</span>
+                        {!gridCal.url && <span className="grid-tb-menu-badge">Sin mapa</span>}
+                      </div>
+                      <div className="grid-tb-lighting-pills">
+                        <button
+                          type="button"
+                          disabled={!gridCal.url}
+                          className={`grid-tb-lighting-btn${gridCal.url && (gridCal.lighting || 'lit') === 'lit' ? ' is-active-lit' : ''}`}
+                          onClick={() => {
+                            if (!gridCal.url) return;
+                            const nextCal: GridCalibration = { ...gridCalRef.current, lighting: 'lit' };
+                            gridCalRef.current = nextCal;
+                            persistCalibrationForMap(nextCal);
+                            addLog('[MAPA] Iluminación configurada: Iluminación propia.', 'sys-msg');
+                          }}
+                        >
+                          Luz propia
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!gridCal.url}
+                          className={`grid-tb-lighting-btn${gridCal.url && gridCal.lighting === 'dark' ? ' is-active-dark' : ''}`}
+                          onClick={() => {
+                            if (!gridCal.url) return;
+                            const nextCal: GridCalibration = { ...gridCalRef.current, lighting: 'dark' };
+                            gridCalRef.current = nextCal;
+                            persistCalibrationForMap(nextCal);
+                            addLog('[MAPA] Iluminación configurada: A oscuras (requiere fuente de luz en PJ para enviar recortes).', 'sys-msg');
+                          }}
+                        >
+                          A oscuras
+                        </button>
+                      </div>
+                    </div>
                     <button
                       type="button"
                       role="menuitem"
@@ -9027,26 +9366,7 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
                                       type="button"
                                       className="spell-link-btn"
                                       onClick={() => {
-                                        const img = new Image();
-                                        img.onload = () => {
-                                          const nw = img.naturalWidth || 800;
-                                          const nh = img.naturalHeight || 520;
-                                          setGridCal((p) => ({
-                                            ...p,
-                                            url: h.url,
-                                            naturalWidth: nw,
-                                            naturalHeight: nh,
-                                            gridColumns: Math.max(8, Math.round(nw / 40)),
-                                            gridRows: Math.max(6, Math.round(nh / 40)),
-                                            cellWidthPx: 40,
-                                            cellHeightPx: 40,
-                                            originOffsetX: 0,
-                                            originOffsetY: 0,
-                                          }));
-                                          setSnippet(null);
-                                          addLog(`[MAPA DE MÓDULO] "${h.title}" cargado en tablero táctico.`, 'sys-msg');
-                                        };
-                                        img.src = h.url;
+                                        loadModuleMapEntry({ title: h.title, url: h.url });
                                       }}
                                     >
                                       Cargar al Mapa
@@ -9240,18 +9560,43 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
                 <span>{selectedPlayerObj.weightMo} mo</span>
               </div>
 
-              {(selectedPlayerObj.torchActive || selectedPlayerObj.lanternActive || (selectedPlayerObj.effects && selectedPlayerObj.effects.length > 0) || selectedPlayerObj.isAsleep) && (
+              <div className="flex gap-4 flex-wrap" style={{ fontSize: '0.72rem', alignItems: 'center' }}>
+                <button
+                  type="button"
+                  className="btn-action clickable btn-small"
+                  style={{
+                    flex: 1,
+                    justifyContent: 'center',
+                    padding: '4px 6px',
+                    fontSize: '0.72rem',
+                    background: selectedPlayerObj.torchActive && (selectedPlayerObj.torchTurns || 0) > 0 ? '#e65100' : '#f1f5f9',
+                    color: selectedPlayerObj.torchActive && (selectedPlayerObj.torchTurns || 0) > 0 ? '#fff' : '#0f172a',
+                    border: '1.5px solid #0f172a',
+                  }}
+                  onClick={() => togglePlayerLight(selectedPlayerObj, 'torch')}
+                >
+                  Antorcha {selectedPlayerObj.torchActive ? `ON (${selectedPlayerObj.torchTurns || 0}T)` : 'OFF'}
+                </button>
+                <button
+                  type="button"
+                  className="btn-action clickable btn-small"
+                  style={{
+                    flex: 1,
+                    justifyContent: 'center',
+                    padding: '4px 6px',
+                    fontSize: '0.72rem',
+                    background: selectedPlayerObj.lanternActive && (selectedPlayerObj.lanternTurns || 0) > 0 ? '#b45309' : '#f1f5f9',
+                    color: selectedPlayerObj.lanternActive && (selectedPlayerObj.lanternTurns || 0) > 0 ? '#fff' : '#0f172a',
+                    border: '1.5px solid #0f172a',
+                  }}
+                  onClick={() => togglePlayerLight(selectedPlayerObj, 'lantern')}
+                >
+                  Linterna {selectedPlayerObj.lanternActive ? `ON (${selectedPlayerObj.lanternTurns || 0}T)` : 'OFF'}
+                </button>
+              </div>
+
+              {((selectedPlayerObj.effects && selectedPlayerObj.effects.length > 0) || selectedPlayerObj.isAsleep) && (
                 <div className="flex gap-4 flex-wrap" style={{ fontSize: '0.72rem' }}>
-                  {selectedPlayerObj.torchActive && (
-                    <span className="trait-badge" style={{ margin: 0, background: '#e65100' }}>
-                      Antorcha: {selectedPlayerObj.torchTurns || 0}/6T
-                    </span>
-                  )}
-                  {selectedPlayerObj.lanternActive && (
-                    <span className="trait-badge" style={{ margin: 0, background: '#b8860b' }}>
-                      Linterna: {selectedPlayerObj.lanternTurns || 0}/24T
-                    </span>
-                  )}
                   {selectedPlayerObj.isAsleep && (
                     <span className="trait-badge" style={{ margin: 0, background: '#4a148c' }}>
                       Durmiendo ({selectedPlayerObj.sleepTurnsLeft || 1}T)
@@ -9472,27 +9817,17 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
                     setEditingSheetPeerId(selectedPlayerObj.peerId);
                     setSelectedPlayerPeerId(null);
                   }}
-                  title="Editar nivel, atributos, conjuros, equipo, monedas y notas"
+                  title="Abrir ficha completa editable (luces, nivel, atributos, conjuros, equipo, monedas y notas)"
                 >
-                  Editar Ficha / Conjuros
+                  Abrir Ficha Completa
                 </button>
               </div>
 
               <div className="flex gap-4 mt-2">
                 <button
                   type="button"
-                  className="btn-action flex-1"
+                  className="btn-action btn-danger flex-1"
                   style={{ justifyContent: 'center' }}
-                  onClick={() => {
-                    setFullSheetPeerId(selectedPlayerObj.peerId);
-                    setSelectedPlayerPeerId(null);
-                  }}
-                >
-                  Ver Ficha Completa
-                </button>
-                <button
-                  type="button"
-                  className="btn-action btn-danger"
                   onClick={() => {
                     const kickedPeerId = selectedPlayerObj.peerId;
                     const kickedName = selectedPlayerObj.name;
@@ -10872,23 +11207,28 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
               </div>
 
               <div style={{ fontSize: '0.8rem', fontFamily: 'var(--font-heading)', textAlign: 'left', padding: '4px 6px', border: '1px solid #ccc', background: '#fff' }}>
-                {onlinePlayers.some((p) => (p.torchActive && (p.torchTurns || 0) > 0) || (p.lanternActive && (p.lanternTurns || 0) > 0)) ? (
-                  <>
-                    <b>LUCES DE LOS PJ ENCENDIDAS:</b>{' '}
-                    {onlinePlayers
-                      .flatMap((p) => {
-                        const arr: string[] = [];
-                        if (p.torchActive && (p.torchTurns || 0) > 0) arr.push(`${p.name}: Antorcha (${p.torchTurns}T)`);
-                        if (p.lanternActive && (p.lanternTurns || 0) > 0) arr.push(`${p.name}: Linterna (${p.lanternTurns}T)`);
-                        return arr;
-                      })
-                      .join(' | ')}
-                  </>
-                ) : (
-                  <>
-                    <b>LUCES DE LOS PJ:</b> Todas apagadas (a oscuras)
-                  </>
-                )}
+                {(() => {
+                  const entries = onlinePlayers.flatMap((p) => {
+                    const arr: string[] = [];
+                    if (p.torchActive && (p.torchTurns || 0) > 0) arr.push(`${p.name}: Antorcha (${p.torchTurns}T)`);
+                    if (p.lanternActive && (p.lanternTurns || 0) > 0) arr.push(`${p.name}: Linterna (${p.lanternTurns}T)`);
+                    (p.effects || []).forEach((ef) => {
+                      if (hasLightEffectName(ef.name)) {
+                        arr.push(`${p.name}: ${ef.name}${ef.duration !== null && ef.duration !== undefined ? ` (${ef.duration}T)` : ' (perm.)'}`);
+                      }
+                    });
+                    return arr;
+                  });
+                  return entries.length > 0 ? (
+                    <>
+                      <b>LUCES DE LOS PJ ENCENDIDAS:</b> {entries.join(' | ')}
+                    </>
+                  ) : (
+                    <>
+                      <b>LUCES DE LOS PJ:</b> Todas apagadas (a oscuras)
+                    </>
+                  );
+                })()}
               </div>
 
               {turnAlertMessages.length > 0 && (
@@ -10950,6 +11290,7 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
           combatants={combatants}
           activeMapView={dmMapView}
           onChangeMapView={setDmMapView}
+          partyHasLightSource={partyHasLightSource}
           onClose={() => setCanvasModalMode(null)}
           onSaveCalibration={(nextCal) => {
             persistCalibrationForMap(nextCal);
@@ -10958,6 +11299,17 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
           }}
           onSendSnippetToPlayers={(nextCal, cropped) => {
             persistCalibrationForMap(nextCal);
+            if ((nextCal.lighting || 'lit') === 'dark' && !partyHasLightSource) {
+              setCanvasModalMode(null);
+              setDialog({
+                title: 'MAPA A OSCURAS SIN FUENTE DE LUZ',
+                message:
+                  'Este mapa está configurado «A oscuras» y ningún personaje jugador lleva una fuente de luz propia encendida (antorcha, linterna o conjuro de luz). No puedes enviar el recorte hasta que algún PJ encienda una fuente de luz.',
+                mode: 'alert',
+              });
+              addLog('[MAPA A OSCURAS] Envío de recorte bloqueado: ningún PJ lleva una fuente de luz encendida.', 'sys-msg');
+              return;
+            }
             lastBroadcastSnippetKeyRef.current = '';
             setSnippet(cropped);
             setCanvasModalMode(null);
