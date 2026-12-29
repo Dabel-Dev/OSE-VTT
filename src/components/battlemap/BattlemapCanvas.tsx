@@ -1762,7 +1762,7 @@ export const BattlemapCanvas: React.FC<BattlemapCanvasProps> = ({
                   ((role === 'dm' &&
                     (!lockPlayerTokens
                       ? !combatActive || !isSpellLocked
-                      : !c.isPc && !isFallen && !isSpellLocked && dmMovAvail > 0)) ||
+                      : !c.isPc && !isFallen && !isSpellLocked && (!combatActive || dmMovAvail > 0))) ||
                     (role === 'player' && isSelf && canMove && (combatActive === false || (canActNow && !isSpellLocked)) && !isFallen));
 
                 const myColor = combatantColorMap.get(c.id) || COMBATANT_PALETTE[0];

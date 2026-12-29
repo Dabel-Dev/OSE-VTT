@@ -520,6 +520,7 @@ export interface MasterClock {
 export interface DieRender {
   faces: number;
   result: number;
+  displayText?: string;
   label?: string;
   tone?: 'ally' | 'enemy' | 'neutral';
 }
@@ -553,6 +554,7 @@ export interface DiceNarrative {
   finalResult: string;
   statusType?: 'success' | 'failure' | 'neutral';
   dice: DieRender[];
+  isSecret?: boolean;
   totalValue?: string | number;
   duelClash?: DiceDuelClash;
   versusRolls?: {
@@ -571,6 +573,22 @@ export interface MoraleTrackerEntry {
   moraleCheckedHalfDead: boolean;
   moraleCheckedLeaderDeath: boolean;
   moraleChecksPassed: number;
+}
+
+export interface SavedSecretRoll {
+  id: string;
+  peerId: string;
+  charName: string;
+  title: string;
+  roll: number;
+  target: number;
+  success: boolean;
+  breakdown: string;
+  dice: DieRender[];
+  time: string;
+  timestamp: number;
+  revealed?: boolean;
+  revealedAt?: string;
 }
 
 export interface P2PEnvelope {

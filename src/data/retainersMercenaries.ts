@@ -1162,7 +1162,8 @@ export function parseAlliesFromHtmlText(
 export function extractAlliesFromParsedModule(
   mod: ParsedModule | null | undefined,
   defaultKind: AllyRoleKind,
-  edition: RuleEdition
+  edition: RuleEdition,
+  usedPregenIds?: Set<string>
 ): ImportedAllyCandidate[] {
   const results: ImportedAllyCandidate[] = [];
   const seenKeys = new Set<string>();
@@ -1175,9 +1176,17 @@ export function extractAlliesFromParsedModule(
     results.push(cand);
   };
 
-  // If retainer or mercenary mode, include all standard pregenerated character entries as candidates
+  // Include unassigned pregenerated character entries as candidates for both retainers and mercenaries
   if (defaultKind === 'retainer' || defaultKind === 'mercenary') {
-    for (const entry of PREGEN_CHARACTERS) {
+    const order = ['qs_erskine_halfling', 'qs_besmar_dwarf', 'qs_dragonfly_elf', 'qs_korag_fighter', 'qs_varus_cleric', 'qs_janari_magic_user', 'qs_zorra_thief'];
+    const pool = PREGEN_CHARACTERS
+      .filter((entry) => !usedPregenIds || !usedPregenIds.has(entry.id))
+      .sort((a, b) => {
+        const ia = order.indexOf(a.id);
+        const ib = order.indexOf(b.id);
+        return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+      });
+    for (const entry of pool) {
       pushUnique(pregenEntryToAllyCandidate(entry, defaultKind, edition));
     }
   }

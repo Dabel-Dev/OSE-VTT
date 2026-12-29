@@ -76,6 +76,11 @@ import type {
   SaveCode,
   SpellDefinition,
 } from '../../types/ose';
+import {
+  isAdventureSkillSecret,
+  isSpecialistSkillSecret,
+  isThiefSkillSecret,
+} from '../../data/secretRolls';
 import { BattlemapCanvas, type AoePreviewOverlay, type CroppedSnippetView } from '../battlemap/BattlemapCanvas';
 import { HexD20Button } from '../common/HexD20Button';
 import { ThemeSettingsControls } from '../common/ThemeSettingsControls';
@@ -367,6 +372,14 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
 
   // Overlays & Modals
   const [diceNarrative, setDiceNarrative] = useState<DiceNarrative | null>(null);
+  const [devSecretRoll, setDevSecretRoll] = useState<{
+    id: string;
+    title: string;
+    breakdown: string;
+    success: boolean;
+    dice: DiceNarrative['dice'];
+    time: string;
+  } | null>(null);
   const [dialog, setDialog] = useState<CustomDialogConfig | null>(null);
   const [showIntentModal, setShowIntentModal] = useState(false);
   const [showPrepSpellModal, setShowPrepSpellModal] = useState(false);
@@ -997,6 +1010,22 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
             setDiceNarrative(p as DiceNarrative);
             break;
           }
+          case 'SECRET_ROLL_REVEAL': {
+            const ok = Boolean(p.success);
+            const who = p.charName || charRef.current.name || 'PJ';
+            const when = p.time ? ` · Realizada a las ${p.time}` : '';
+            const scopeLabel = p.scope === 'party' ? ' · Mostrada al grupo' : ' · Revelada por el Árbitro';
+            setDiceNarrative({
+              id: `reveal_${p.id || Date.now()}`,
+              title: `TIRADA REVELADA · ${p.title || 'SECRETA'}`,
+              breakdown: `${p.breakdown || `${p.roll} vs ${p.target}`}\n(${who}${when}${scopeLabel})`,
+              finalResult: ok ? '¡ÉXITO!' : 'FALLO',
+              statusType: ok ? 'success' : 'failure',
+              dice: Array.isArray(p.dice) ? p.dice : [],
+              isSecret: false,
+            });
+            break;
+          }
           case 'DM_BROADCAST': {
             setDialog({ title: p.title || 'MENSAJE DEL ÁRBITRO', message: p.message || '', mode: 'alert' });
             break;
@@ -1533,6 +1562,10 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
   }, [devMode, wizStep, isDmInspect]);
 
   useEffect(() => {
+    if (!devMode) setDevSecretRoll(null);
+  }, [devMode]);
+
+  useEffect(() => {
     return () => {
       clientRef.current?.destroy();
     };
@@ -1651,27 +1684,63 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
     }
   };
 
-  const emitBlindRoll = (title: string, roll: number, target: number, success: boolean, breakdown: string, dice: DiceNarrative['dice']) => {
+  const emitBlindRoll = (
+    title: string,
+    roll: number,
+    target: number,
+    success: boolean,
+    breakdown: string,
+    dice: DiceNarrative['dice']
+  ) => {
+    const maskedDice: DiceNarrative['dice'] = dice.map((d) => ({
+      faces: d.faces,
+      result: 0,
+      displayText: '?',
+      tone: 'neutral',
+    }));
+    const rollId = `blind_${Date.now()}`;
     const full: DiceNarrative = {
-      id: `blind_${Date.now()}`,
+      id: rollId,
       title,
-      breakdown: 'Tirada enviada en secreto al Árbitro.',
-      finalResult: 'RESULTADO OCULTO',
+      breakdown: 'Tirada realizada en secreto. Solo el Árbitro ve el resultado.',
+      finalResult: 'ENVIADA AL ÁRBITRO',
       statusType: 'neutral',
-      dice,
+      dice: maskedDice,
+      isSecret: true,
     };
+    if (devMode) {
+      const now = new Date();
+      const hh = String(now.getHours()).padStart(2, '0');
+      const mm = String(now.getMinutes()).padStart(2, '0');
+      setDevSecretRoll({ id: rollId, title, breakdown, success, dice, time: `${hh}:${mm}` });
+    } else {
+      setDevSecretRoll(null);
+    }
     setDiceNarrative(full);
     if (isConnected) {
       sendToHost({
         type: 'PLAYER_BLIND_ROLL',
-        payload: { id: full.id, title, roll, target, success, breakdown, dice, charName: char.name || 'Jugador' },
+        payload: { id: rollId, title, roll, target, success, breakdown, dice, charName: char.name || 'Jugador' },
       });
     }
   };
 
+  const revealDevSecretRoll = () => {
+    if (!devMode || !devSecretRoll) return;
+    setDiceNarrative({
+      id: `dev_rev_${devSecretRoll.id}_${Date.now()}`,
+      title: `[DEV] RESULTADO REAL · ${devSecretRoll.title}`,
+      breakdown: `${devSecretRoll.breakdown}\n(Realizada a las ${devSecretRoll.time} · Solo visible en Modo Dev)`,
+      finalResult: devSecretRoll.success ? '¡ÉXITO!' : 'FALLO',
+      statusType: devSecretRoll.success ? 'success' : 'failure',
+      dice: devSecretRoll.dice,
+      isSecret: false,
+    });
+  };
+
   const getAdventureSkillTarget = (sourceId: string): number => {
     if (sourceId === 'skill-aa-val') return Math.max(1, 2 + OSE.gM(effAbilities.fue));
-    if (sourceId === 'skill-et-val') {
+    if (sourceId === 'skill-et-val' || sourceId === 'skill-dc-val') {
       return char.charClass === 'enano' || (edition === '2026' && ['enano', 'duergar', 'gnomo', 'svirfneblin'].includes(activeRace)) ? 2 : 1;
     }
     if (sourceId === 'skill-cz-val') {
@@ -1910,7 +1979,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
       const d6 = Math.floor(Math.random() * 6) + 1;
       const target = getAdventureSkillTarget(task.sourceId) + mod;
       const ok = d6 <= target;
-      if (isConnected && (task.sourceId === 'skill-et-val' || task.sourceId === 'skill-es-val')) {
+      if (isConnected && isAdventureSkillSecret(task.sourceId)) {
         emitBlindRoll(task.title, d6, target, ok, `1d6 (${d6}) vs ${target}-en-6`, [{ faces: 6, result: d6 }]);
       } else {
         emitRoll({
@@ -1942,7 +2011,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
         { faces: 10, result: tens },
         { faces: 10, result: units },
       ];
-      if (isConnected) {
+      if (isConnected && isThiefSkillSecret(task.sourceId)) {
         emitBlindRoll(task.title, effRoll, pctTarget, ok, `d100 (${roll100}%)${mod ? ` ${OSE.fS(mod)}` : ''} = ${effRoll}% vs ${pctTarget}%`, dice);
       } else {
         emitRoll({
@@ -1958,17 +2027,23 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
       const tens = Math.floor(Math.random() * 10);
       const units = Math.floor(Math.random() * 10);
       const roll100 = tens === 0 && units === 0 ? 100 : tens * 10 + units;
-      const ok = roll100 + mod <= pctTarget;
-      emitRoll({
-        title: task.title,
-        breakdown: `d100 (${roll100}%)${mod ? ` ${OSE.fS(mod)}` : ''} vs ${pctTarget}%`,
-        finalResult: ok ? '¡ÉXITO!' : 'FALLO',
-        statusType: ok ? 'success' : 'failure',
-        dice: [
-          { faces: 10, result: tens },
-          { faces: 10, result: units },
-        ],
-      });
+      const effRoll = roll100 + mod;
+      const ok = effRoll <= pctTarget;
+      const dice: DiceNarrative['dice'] = [
+        { faces: 10, result: tens },
+        { faces: 10, result: units },
+      ];
+      if (isConnected && isSpecialistSkillSecret(task.title)) {
+        emitBlindRoll(task.title, effRoll, pctTarget, ok, `d100 (${roll100}%)${mod ? ` ${OSE.fS(mod)}` : ''} = ${effRoll}% vs ${pctTarget}%`, dice);
+      } else {
+        emitRoll({
+          title: task.title,
+          breakdown: `d100 (${roll100}%)${mod ? ` ${OSE.fS(mod)}` : ''} vs ${pctTarget}%`,
+          finalResult: ok ? '¡ÉXITO!' : 'FALLO',
+          statusType: ok ? 'success' : 'failure',
+          dice,
+        });
+      }
     } else if (task.type === 'turn_undead') {
       const d1 = Math.floor(Math.random() * 6) + 1;
       const d2 = Math.floor(Math.random() * 6) + 1;
@@ -4202,6 +4277,16 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                     >
                       {simLogOpen ? 'Ocultar' : 'Registro'}
                     </button>
+                    {devSecretRoll && (
+                      <button
+                        type="button"
+                        className="btn-action"
+                        style={{ fontSize: '0.68rem', padding: '2px 6px', background: '#111827', color: '#00ff88', border: '1px solid #00ff88' }}
+                        onClick={revealDevSecretRoll}
+                      >
+                        Ver oculta (DEV)
+                      </button>
+                    )}
                     {edition === '2026' && onOpenPregenSelector && (
                       <button
                         type="button"
@@ -4514,6 +4599,17 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                 onClick={() => startDevSimulation('mixed')}
               >
                 Simular Combate (Dev)
+              </button>
+            )}
+            {devMode && devSecretRoll && (
+              <button
+                type="button"
+                className="btn-action"
+                style={{ background: '#111827', color: '#00ff88', border: '1px solid #00ff88', fontSize: '0.72rem' }}
+                title="Solo visible en Modo Dev: muestra el resultado real de la última tirada oculta"
+                onClick={revealDevSecretRoll}
+              >
+                Ver tirada oculta (DEV)
               </button>
             )}
             {onChangeEdition && (
@@ -5292,6 +5388,9 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                     'Puerta secreta',
                     char.charClass === 'elfo' || (edition === '2026' && ['elfo', 'semielfo', 'drow'].includes(activeRace)) ? 2 : 1,
                   ],
+                  ...(char.charClass === 'enano' || (edition === '2026' && ['enano', 'duergar', 'gnomo', 'svirfneblin'].includes(activeRace))
+                    ? [['skill-dc-val', 'DC', 'Detectar construcción', 2]]
+                    : []),
                 ].map(([id, code, label, val]) => (
                   <div className="stat-row adventure-skill-row" key={String(id)}>
                     <div
@@ -8389,6 +8488,11 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
       <DiceOverlay
         narrative={diceNarrative}
         combatants={combatants}
+        devRevealAction={
+          devMode && diceNarrative?.isSecret && devSecretRoll && devSecretRoll.id === diceNarrative.id
+            ? { label: '[DEV] VER RESULTADO REAL', onReveal: revealDevSecretRoll }
+            : undefined
+        }
         onClose={() => {
           setDiceNarrative(null);
           if (simActive && simRef.current) {

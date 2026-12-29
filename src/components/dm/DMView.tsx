@@ -104,6 +104,7 @@ import type {
   PlannedAction,
   RuleEdition,
   SavePromptTargetEntry,
+  SavedSecretRoll,
   SaveSpec,
   SpellDefinition,
   TreasureItem,
@@ -871,6 +872,20 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
   const [logs, setLogs] = useState<LogEntry[]>([
     { id: 'init', time: '--:--', text: '[SISTEMA] Consola del Árbitro iniciada y lista para la sesión.', cls: 'sys-msg' },
   ]);
+  const [savedSecretRolls, setSavedSecretRolls] = useState<SavedSecretRoll[]>(() => {
+    try {
+      const raw = localStorage.getItem('ose_dm_secret_rolls_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed.slice(0, 50);
+      }
+    } catch {
+      // ignore
+    }
+    return [];
+  });
+  const savedSecretRollsRef = useRef<SavedSecretRoll[]>(savedSecretRolls);
+  savedSecretRollsRef.current = savedSecretRolls;
 
   // Modals & Notifications
   const [dialog, setDialog] = useState<CustomDialogConfig | null>(null);
@@ -878,7 +893,9 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
   const diceNarrativeRef = useRef<DiceNarrative | null>(null);
   diceNarrativeRef.current = diceNarrative;
   const pendingAfterDiceCloseRef = useRef<(() => void) | null>(null);
-  const [rollBanner, setRollBanner] = useState<DiceNarrative & { charName: string } | null>(null);
+  const [rollBanner, setRollBanner] = useState<
+    (DiceNarrative & { charName: string; secretRollId?: string; secretRollPeerId?: string; secretRollRevealed?: boolean }) | null
+  >(null);
   const [turnBanner, setTurnBanner] = useState<{ side: 'pcs' | 'monsters'; text: string } | null>(null);
   const [dramaticBanner, setDramaticBanner] = useState<DramaticBannerData | null>(null);
   const dramaticQueueRef = useRef<DramaticBannerData[]>([]);
@@ -1134,11 +1151,69 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
     }
   }, [useActiveListOnly]);
 
+  useEffect(() => {
+    try {
+      localStorage.setItem('ose_dm_secret_rolls_v1', JSON.stringify(savedSecretRolls.slice(0, 50)));
+    } catch {
+      // ignore
+    }
+  }, [savedSecretRolls]);
+
   const addLog = (text: string, cls: LogEntry['cls'] = '') => {
     const now = new Date();
     const hh = String(now.getHours()).padStart(2, '0');
     const mm = String(now.getMinutes()).padStart(2, '0');
     setLogs((prev) => [{ id: `${Date.now()}_${Math.random()}`, time: `${hh}:${mm}`, text, cls }, ...prev].slice(0, 180));
+  };
+
+  const revealSecretRoll = (entry: SavedSecretRoll, scope: 'player' | 'party') => {
+    const now = new Date();
+    const hh = String(now.getHours()).padStart(2, '0');
+    const mm = String(now.getMinutes()).padStart(2, '0');
+    const revealedAt = `${hh}:${mm}`;
+    const payload = {
+      id: entry.id,
+      charName: entry.charName,
+      title: entry.title,
+      roll: entry.roll,
+      target: entry.target,
+      success: entry.success,
+      breakdown: entry.breakdown,
+      dice: entry.dice,
+      time: entry.time,
+      revealedAt,
+      scope,
+    };
+
+    if (scope === 'party') {
+      hostRef.current?.broadcast({ type: 'SECRET_ROLL_REVEAL', payload });
+    } else {
+      let targetPeerId = entry.peerId && playersRef.current[entry.peerId] ? entry.peerId : '';
+      if (!targetPeerId) {
+        const byName = Object.values(playersRef.current).find(
+          (pl) => pl.name.trim().toLowerCase() === entry.charName.trim().toLowerCase()
+        );
+        if (byName) targetPeerId = byName.peerId;
+      }
+      if (!targetPeerId) {
+        setDialog({
+          title: 'JUGADOR NO CONECTADO',
+          message: `${entry.charName} no está conectado en este momento. Puedes volver a intentarlo cuando se conecte o pulsar «Al grupo» para mostrarla a la mesa.`,
+          mode: 'alert',
+        });
+        return;
+      }
+      hostRef.current?.sendTo(targetPeerId, { type: 'SECRET_ROLL_REVEAL', payload });
+    }
+
+    setSavedSecretRolls((prev) =>
+      prev.map((r) => (r.id === entry.id ? { ...r, revealed: true, revealedAt } : r))
+    );
+    setRollBanner((prev) => (prev && prev.secretRollId === entry.id ? { ...prev, secretRollRevealed: true } : prev));
+    addLog(
+      `[TIRADA REVELADA · ${entry.charName}${scope === 'party' ? ' → GRUPO' : ''}] ${entry.title}: ${entry.breakdown} -> ${entry.success ? 'ÉXITO' : 'FALLO'} (tirada de las ${entry.time})`,
+      'roll-msg'
+    );
   };
 
   const broadcastNarrative = (nar: Omit<DiceNarrative, 'id'>, alsoShowLocal = true) => {
@@ -1611,17 +1686,41 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
           case 'PLAYER_BLIND_ROLL': {
             const pName = p.charName || playersRef.current[peerId]?.name || 'PJ';
             const ok = Boolean(p.success);
-            const nar: DiceNarrative & { charName: string } = {
-              id: p.id || `pb_${Date.now()}`,
-              title: `SECRETA · ${p.title || 'TIRADA'}`,
-              breakdown: p.breakdown || `${p.roll} vs ${p.target}`,
+            const now = new Date();
+            const hh = String(now.getHours()).padStart(2, '0');
+            const mm = String(now.getMinutes()).padStart(2, '0');
+            const rollId = p.id || `pb_${Date.now()}`;
+            const breakdown = p.breakdown || `${p.roll} vs ${p.target}`;
+            const savedEntry: SavedSecretRoll = {
+              id: rollId,
+              peerId,
+              charName: pName,
+              title: p.title || 'TIRADA SECRETA',
+              roll: Number(p.roll) || 0,
+              target: Number(p.target) || 0,
+              success: ok,
+              breakdown,
+              dice: Array.isArray(p.dice) ? p.dice : [],
+              time: `${hh}:${mm}`,
+              timestamp: Date.now(),
+              revealed: false,
+            };
+            setSavedSecretRolls((prev) => [savedEntry, ...prev.filter((r) => r.id !== savedEntry.id)].slice(0, 50));
+            const nar: DiceNarrative & { charName: string; secretRollId: string; secretRollPeerId: string; secretRollRevealed: boolean } = {
+              id: rollId,
+              title: `SECRETA · ${savedEntry.title}`,
+              breakdown,
               finalResult: ok ? '¡ÉXITO! (SOLO ÁRBITRO)' : 'FALLO (SOLO ÁRBITRO)',
               statusType: ok ? 'success' : 'failure',
-              dice: p.dice || [],
+              dice: savedEntry.dice,
+              isSecret: true,
               charName: pName,
+              secretRollId: savedEntry.id,
+              secretRollPeerId: peerId,
+              secretRollRevealed: false,
             };
             setRollBanner(nar);
-            addLog(`[TIRADA SECRETA · ${pName}] ${p.title}: ${p.breakdown} -> ${ok ? 'ÉXITO' : 'FALLO'}`, 'roll-msg');
+            addLog(`[TIRADA SECRETA · ${pName}] ${savedEntry.title}: ${breakdown} -> ${ok ? 'ÉXITO' : 'FALLO'}`, 'roll-msg');
             break;
           }
 
@@ -7630,6 +7729,7 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
       mapScenes: mapRuntimeScenesRef.current,
       favoriteLists,
       logs: logs.slice(0, 60),
+      savedSecretRolls: savedSecretRolls.slice(0, 50),
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -7665,6 +7765,7 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
         if (Array.isArray(d.groundItems)) setGroundItems(d.groundItems);
         if (d.gridCal) persistCalibrationForMap(d.gridCal);
         if (d.favoriteLists) setFavoriteLists(d.favoriteLists);
+        if (Array.isArray(d.savedSecretRolls)) setSavedSecretRolls(d.savedSecretRolls.slice(0, 50));
         addLog('[CAMPAÑA] Archivo de campaña restaurado.', 'sys-msg');
       } catch {
         setDialog({ title: 'ARCHIVO INVÁLIDO', message: 'El archivo JSON no corresponde a una campaña OSE.', mode: 'alert' });
@@ -8120,22 +8221,67 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
       {/* BANNER DESTACADO PARA TIRADAS DE LOS PJ */}
       {rollBanner && (
         <div id="dm-roll-notification-banner" onClick={() => setRollBanner(null)}>
-          <div className="roll-banner-content">
+          <div
+            className="roll-banner-content"
+            style={rollBanner.isSecret ? { border: '3px solid #312e81', background: '#eef2ff' } : undefined}
+          >
             <div className="flex justify-between align-center border-bottom pb-3 mb-4">
               <span className="bold" style={{ fontFamily: 'var(--font-heading)', fontSize: '1.15rem' }}>
                 {rollBanner.charName.toUpperCase()}
               </span>
-              <span className="trait-badge" style={{ background: 'var(--surface-dark)' }}>
+              <span
+                className="trait-badge"
+                style={{ background: rollBanner.isSecret ? '#312e81' : 'var(--surface-dark)' }}
+              >
                 {rollBanner.title}
               </span>
             </div>
             <div style={{ fontSize: '0.95rem', marginBottom: '4px' }}>{rollBanner.breakdown}</div>
-            <div className="bold" style={{ fontFamily: 'var(--font-heading)', fontSize: '1.5rem' }}>
+            <div
+              className="bold"
+              style={{
+                fontFamily: 'var(--font-heading)',
+                fontSize: '1.5rem',
+                color:
+                  rollBanner.statusType === 'success'
+                    ? '#15803d'
+                    : rollBanner.statusType === 'failure'
+                      ? '#b91c1c'
+                      : undefined,
+              }}
+            >
               {rollBanner.finalResult}
             </div>
             <div className="italic text-muted mt-2" style={{ fontSize: '0.7rem' }}>
-              Pulsa para cerrar
+              {rollBanner.isSecret ? 'Solo visible para el Árbitro · Guardada en Registro · Pulsa para cerrar' : 'Pulsa para cerrar'}
             </div>
+            {rollBanner.isSecret && rollBanner.secretRollId && (() => {
+              const saved = savedSecretRolls.find((r) => r.id === rollBanner.secretRollId);
+              if (!saved) return null;
+              return (
+                <div
+                  className="flex gap-4 justify-center mt-3 flex-wrap"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <button
+                    type="button"
+                    className="btn-action"
+                    style={{ background: '#312e81', color: '#fff', fontSize: '0.72rem', padding: '5px 10px' }}
+                    onClick={() => revealSecretRoll(saved, 'player')}
+                  >
+                    {saved.revealed ? 'Reenviar al jugador' : 'Revelar al jugador'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-action"
+                    style={{ background: '#1e293b', color: '#fff', fontSize: '0.72rem', padding: '5px 10px' }}
+                    onClick={() => revealSecretRoll(saved, 'party')}
+                  >
+                    Mostrar al grupo
+                  </button>
+                </div>
+              );
+            })()}
           </div>
         </div>
       )}
@@ -8271,6 +8417,7 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
                   setGroundItems([]);
                   setMasterClock({ day: 1, hour: 8, minute: 0, fatigue: 0, encounterCounter: 0 });
                   setLogs([{ id: 'reset', time: '--:--', text: '[SISTEMA] Nueva partida iniciada.', cls: 'sys-msg' }]);
+                  setSavedSecretRolls([]);
                 },
               })
             }
@@ -8545,7 +8692,8 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
                       title={`Importar PNJ/criaturas del módulo abierto (${parsedModule.title})`}
                       onClick={() => {
                         openCreateAllyModal('retainer');
-                        const list = extractAlliesFromParsedModule(parsedModule, 'retainer', edition);
+                        const usedIds = getUsedPregenIds(connectedList, combatants);
+                        const list = extractAlliesFromParsedModule(parsedModule, 'retainer', edition, usedIds);
                         if (list.length > 0) {
                           setAllyImportCandidates(list);
                           setAllyImportNotice(`${list.length} PNJ/criaturas del módulo "${parsedModule.title}":`);
@@ -11072,6 +11220,98 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
             Limpiar Log
           </button>
         </div>
+
+        {savedSecretRolls.length > 0 && (
+          <div
+            className="mb-6"
+            style={{
+              border: '2px solid #312e81',
+              background: '#eef2ff',
+              padding: '8px 10px',
+            }}
+          >
+            <div className="flex justify-between align-center mb-3 flex-wrap gap-4">
+              <div style={{ fontFamily: 'var(--font-heading)', fontWeight: 'bold', fontSize: '0.86rem', color: '#312e81', letterSpacing: '0.03em' }}>
+                TIRADAS OCULTAS GUARDADAS ({savedSecretRolls.length})
+              </div>
+              <button
+                type="button"
+                className="btn-action clickable"
+                style={{ fontSize: '0.68rem', padding: '3px 7px', background: '#fff', color: '#312e81', border: '1px solid #312e81' }}
+                onClick={() => setSavedSecretRolls([])}
+              >
+                Limpiar ocultas
+              </button>
+            </div>
+            <div className="flex-col gap-3" style={{ maxHeight: '220px', overflowY: 'auto' }}>
+              {savedSecretRolls.map((entry) => (
+                <div
+                  key={entry.id}
+                  style={{
+                    background: '#fff',
+                    border: `1.5px solid ${entry.revealed ? '#64748b' : '#312e81'}`,
+                    padding: '6px 8px',
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '6px',
+                    fontSize: '0.76rem',
+                  }}
+                >
+                  <div style={{ flex: '1 1 200px', minWidth: 0 }}>
+                    <div className="flex align-center gap-4 flex-wrap">
+                      <span className="bold" style={{ color: '#312e81' }}>[{entry.time}] {entry.charName}</span>
+                      <span className="bold">{entry.title}</span>
+                      <span
+                        className="trait-badge"
+                        style={{
+                          margin: 0,
+                          fontSize: '0.62rem',
+                          padding: '1px 5px',
+                          background: entry.success ? '#15803d' : '#b91c1c',
+                        }}
+                      >
+                        {entry.success ? 'ÉXITO' : 'FALLO'}
+                      </span>
+                      <span
+                        className="trait-badge"
+                        style={{
+                          margin: 0,
+                          fontSize: '0.6rem',
+                          padding: '1px 5px',
+                          background: entry.revealed ? '#475569' : '#312e81',
+                        }}
+                      >
+                        {entry.revealed ? `REVELADA ${entry.revealedAt || ''}`.trim() : 'OCULTA'}
+                      </span>
+                    </div>
+                    <div style={{ color: '#334155', marginTop: '2px' }}>{entry.breakdown}</div>
+                  </div>
+                  <div className="flex gap-3 flex-wrap">
+                    <button
+                      type="button"
+                      className="btn-action clickable"
+                      style={{ fontSize: '0.68rem', padding: '4px 8px', background: '#312e81', color: '#fff' }}
+                      onClick={() => revealSecretRoll(entry, 'player')}
+                    >
+                      {entry.revealed ? 'Reenviar a PJ' : 'Revelar al jugador'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-action clickable"
+                      style={{ fontSize: '0.68rem', padding: '4px 8px', background: '#1e293b', color: '#fff' }}
+                      onClick={() => revealSecretRoll(entry, 'party')}
+                    >
+                      Al grupo
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
         <div id="event-log" className="log-box flex-col mb-10">
           {logs.map((entry) => (
             <div key={entry.id} className={`log-entry ${entry.cls}`} style={{ whiteSpace: 'pre-wrap' }}>
@@ -11730,50 +11970,56 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
             const defLvl = Math.min(1, patronStats.patronLevel);
             const st = getRetainerStatsForClassLevel(defCls, defLvl, edition);
             const opt = clsOpts.find((o) => o.id === defCls);
-            setAllyDraft((prev) => ({
-              ...prev,
-              kind: 'retainer',
-              archetypeId: defCls,
-              charClass: defCls,
-              level: defLvl,
-              name: editingAllyId || prev.sourcePregenId ? prev.name : pickRandomNpcName('retainer', combatants.map((c) => c.name)),
-              hp: editingAllyId || prev.sourcePregenId ? prev.hp : st.avgHp,
-              maxHp: editingAllyId || prev.sourcePregenId ? prev.maxHp : st.avgHp,
-              acAsc: opt?.defaultAcAsc || 15,
-              ba: st.ba,
-              attackText: opt?.defaultAttack || 'Espada (1d8)',
-              speedFeet: opt?.defaultSpeedFt || 30,
-              morale: patronObj ? patronStats.baseLoyalty : 7,
-              wageDesc: '1/2 parte PX + parte de tesoro',
-              saveM: st.saves.m,
-              saveV: st.saves.v,
-              saveP: st.saves.p,
-              saveA: st.saves.a,
-              saveH: st.saves.h,
-            }));
+            setAllyDraft((prev) => {
+              const keepLoaded = Boolean(editingAllyId || prev.sourcePregenId);
+              return {
+                ...prev,
+                kind: 'retainer',
+                archetypeId: keepLoaded ? prev.charClass || defCls : defCls,
+                charClass: keepLoaded ? prev.charClass : defCls,
+                level: keepLoaded ? prev.level : defLvl,
+                name: keepLoaded ? prev.name : pickRandomNpcName('retainer', combatants.map((c) => c.name)),
+                hp: keepLoaded ? prev.hp : st.avgHp,
+                maxHp: keepLoaded ? prev.maxHp : st.avgHp,
+                acAsc: keepLoaded ? prev.acAsc : opt?.defaultAcAsc || 15,
+                ba: keepLoaded ? prev.ba : st.ba,
+                attackText: keepLoaded ? prev.attackText : opt?.defaultAttack || 'Espada (1d8)',
+                speedFeet: keepLoaded ? prev.speedFeet : opt?.defaultSpeedFt || 30,
+                morale: patronObj ? patronStats.baseLoyalty : keepLoaded ? prev.morale : 7,
+                wageDesc: '1/2 parte PX + parte de tesoro',
+                saveM: keepLoaded ? prev.saveM : st.saves.m,
+                saveV: keepLoaded ? prev.saveV : st.saves.v,
+                saveP: keepLoaded ? prev.saveP : st.saves.p,
+                saveA: keepLoaded ? prev.saveA : st.saves.a,
+                saveH: keepLoaded ? prev.saveH : st.saves.h,
+              };
+            });
           } else {
             const preset = MERCENARY_PRESETS[0];
-            setAllyDraft((prev) => ({
-              ...prev,
-              kind: 'mercenary',
-              archetypeId: preset.id,
-              level: 1,
-              name: editingAllyId || prev.sourcePregenId ? prev.name : pickRandomNpcName('mercenary', combatants.map((c) => c.name)),
-              hp: editingAllyId || prev.sourcePregenId ? prev.hp : preset.defaultHp,
-              maxHp: editingAllyId || prev.sourcePregenId ? prev.maxHp : preset.defaultHp,
-              acAsc: preset.acAsc,
-              ba: preset.ba,
-              attackText: preset.attackText,
-              speedFeet: preset.speedFeet,
-              morale: preset.morale,
-              wageDesc: preset.wageDesc,
-              saveM: preset.saves.m,
-              saveV: preset.saves.v,
-              saveP: preset.saves.p,
-              saveA: preset.saves.a,
-              saveH: preset.saves.h,
-              spells: [],
-            }));
+            setAllyDraft((prev) => {
+              const keepLoaded = Boolean(editingAllyId || prev.sourcePregenId);
+              return {
+                ...prev,
+                kind: 'mercenary',
+                archetypeId: keepLoaded ? prev.archetypeId || prev.charClass || preset.id : preset.id,
+                level: keepLoaded ? prev.level : 1,
+                name: keepLoaded ? prev.name : pickRandomNpcName('mercenary', combatants.map((c) => c.name)),
+                hp: keepLoaded ? prev.hp : preset.defaultHp,
+                maxHp: keepLoaded ? prev.maxHp : preset.defaultHp,
+                acAsc: keepLoaded ? prev.acAsc : preset.acAsc,
+                ba: keepLoaded ? prev.ba : preset.ba,
+                attackText: keepLoaded ? prev.attackText : preset.attackText,
+                speedFeet: keepLoaded ? prev.speedFeet : preset.speedFeet,
+                morale: keepLoaded ? prev.morale : preset.morale,
+                wageDesc: keepLoaded && prev.wageDesc && !prev.wageDesc.includes('PX') ? prev.wageDesc : preset.wageDesc,
+                saveM: keepLoaded ? prev.saveM : preset.saves.m,
+                saveV: keepLoaded ? prev.saveV : preset.saves.v,
+                saveP: keepLoaded ? prev.saveP : preset.saves.p,
+                saveA: keepLoaded ? prev.saveA : preset.saves.a,
+                saveH: keepLoaded ? prev.saveH : preset.saves.h,
+                spells: keepLoaded ? prev.spells : [],
+              };
+            });
           }
         };
 
@@ -11993,7 +12239,7 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
                 <div style={{ background: '#f8fafc', border: '1px solid #cbd5e1', padding: '8px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
                   <div className="flex justify-between align-center gap-4 flex-wrap">
                     <span className="bold" style={{ fontSize: '0.72rem', color: '#0f172a' }}>
-                      {isRet ? 'IMPORTAR O USAR PREGENERADO LIBRE:' : 'IMPORTAR FICHA:'}
+                      IMPORTAR O USAR PREGENERADO LIBRE:
                     </span>
                     {allyDraft.portraitUrl && (
                       <div className="flex align-center gap-4">
@@ -12057,7 +12303,8 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
                         className="combat-row-btn"
                         style={{ background: '#e0e7ff', borderColor: '#6366f1', color: '#1e1b4b' }}
                         onClick={() => {
-                          const list = extractAlliesFromParsedModule(parsedModule, allyDraft.kind, edition);
+                          const usedIds = getUsedPregenIds(connectedList, combatants);
+                          const list = extractAlliesFromParsedModule(parsedModule, allyDraft.kind, edition, usedIds);
                           if (list.length === 0) {
                             setAllyImportCandidates([]);
                             setAllyImportNotice(`No se detectaron PNJ o fichas en "${parsedModule.title}".`);

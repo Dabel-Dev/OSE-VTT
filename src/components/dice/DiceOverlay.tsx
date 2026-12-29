@@ -6,6 +6,10 @@ interface DiceOverlayProps {
   narrative: DiceNarrative | null;
   combatants?: Combatant[];
   onClose: () => void;
+  devRevealAction?: {
+    label?: string;
+    onReveal: () => void;
+  };
 }
 
 const DUEL_PALETTE = [
@@ -677,7 +681,7 @@ function PolyhedralDie({
         fontWeight="bold"
         style={settled ? { opacity: 1 } : undefined}
       >
-        {result}
+        {die.displayText !== undefined ? die.displayText : result}
       </text>
     </svg>
   );
@@ -881,6 +885,7 @@ function renderBreakdownLines(breakdown: string, hideRedundantFall = false): Rea
 }
 
 function extractBigTotal(narrative: DiceNarrative): string | null {
+  if (narrative.isSecret) return null;
   if (narrative.versusRolls) return null;
   if (narrative.totalValue !== undefined && narrative.totalValue !== null && String(narrative.totalValue).trim() !== '') {
     return String(narrative.totalValue);
@@ -912,7 +917,7 @@ function extractBigTotal(narrative: DiceNarrative): string | null {
   return null;
 }
 
-export const DiceOverlay: React.FC<DiceOverlayProps> = ({ narrative, combatants, onClose }) => {
+export const DiceOverlay: React.FC<DiceOverlayProps> = ({ narrative, combatants, onClose, devRevealAction }) => {
   const [showPanel, setShowPanel] = useState(false);
 
   useEffect(() => {
@@ -1108,6 +1113,25 @@ export const DiceOverlay: React.FC<DiceOverlayProps> = ({ narrative, combatants,
             >
               {narrative.finalResult}
             </div>
+          )}
+          {devRevealAction && (
+            <button
+              type="button"
+              className="btn-action"
+              style={{
+                justifyContent: 'center',
+                marginTop: '6px',
+                fontSize: '0.82rem',
+                padding: '6px 8px',
+                width: '100%',
+                background: '#111827',
+                color: '#00ff88',
+                border: '1.5px solid #00ff88',
+              }}
+              onClick={devRevealAction.onReveal}
+            >
+              {devRevealAction.label || '[DEV] VER RESULTADO REAL'}
+            </button>
           )}
           <button
             type="button"

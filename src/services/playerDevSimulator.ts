@@ -608,7 +608,15 @@ function buildPlayerCombatant(playerPeerId: string, char: CharacterState, editio
 
 function buildBotAllies(playerName: string, edition: RuleEdition): Combatant[] {
   const cleanName = (playerName || '').trim().toLowerCase();
-  const preferredOrder = ['qs_besmar_dwarf', 'qs_janari_magic_user', 'qs_varus_cleric', 'qs_korag_fighter', 'qs_zorra_thief'];
+  const preferredOrder = [
+    'qs_korag_fighter',
+    'qs_varus_cleric',
+    'qs_janari_magic_user',
+    'qs_zorra_thief',
+    'qs_besmar_dwarf',
+    'qs_dragonfly_elf',
+    'qs_erskine_halfling',
+  ];
   const picked = preferredOrder
     .map((id) => PREGEN_CHARACTERS.find((p) => p.id === id)!)
     .filter((p) => p && p.name.toLowerCase() !== cleanName)
@@ -1254,6 +1262,15 @@ export class PlayerDevSimulator {
           reachablePeerIds: [this.playerPeerId],
         });
         this.syncState();
+        break;
+      }
+
+      case 'PLAYER_BLIND_ROLL': {
+        const ok = Boolean(p.success);
+        const title = String(p.title || 'Tirada secreta');
+        const breakdown = String(p.breakdown || `${p.roll} vs ${p.target}`);
+        this.addLog(`[TIRADA OCULTA · Árbitro Bot] ${title}: ${breakdown} -> ${ok ? 'ÉXITO' : 'FALLO'}`);
+        this.pushStatus();
         break;
       }
     }
