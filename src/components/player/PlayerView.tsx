@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { RefreshCw, Send, ShieldCheck } from 'lucide-react';
 import { DramaticBanner, type DramaticBannerData } from '../common/DramaticBanner';
 import {
   CLASS_INFO,
@@ -54,6 +55,21 @@ import {
 } from '../../data/ose2026';
 import { getSpellsDb } from '../../data/spells2026';
 import { OSEP2PClient } from '../../services/p2p';
+import {
+  buildTelegramRoomCode,
+  extractDmFromRoomCode,
+  fetchAsyncTableState,
+  fetchTelegramInvites,
+  isTelegramRoomCode,
+  normalizeTelegramUsername,
+  resolveTelegramTable,
+  sanitizeTelegramUsernameInput,
+  submitAsyncPlayerAction,
+  type AsyncFeedEntry,
+  type TelegramConfig,
+  type TelegramIdentity,
+  type TelegramSessionCard,
+} from '../../services/telegram';
 import { PlayerDevSimulator, type SimPresetId, type SimStatusSnapshot } from '../../services/playerDevSimulator';
 import type {
   AbilityScores,
@@ -64,6 +80,7 @@ import type {
   CombatDeclaration,
   CombatPhase,
   Combatant,
+  ConnectionMode,
   DiceNarrative,
   GridCalibration,
   GroundItem,
@@ -117,6 +134,12 @@ interface PlayerViewProps {
   initialRoom: string;
   edition: RuleEdition;
   devMode?: boolean;
+  connectionMode?: ConnectionMode;
+  onChangeConnectionMode?: (mode: ConnectionMode) => void;
+  telegramIdentity?: TelegramIdentity;
+  telegramConfig?: TelegramConfig;
+  initialTelegramDm?: string;
+  onUpdateManualTelegramUsername?: (username: string) => void;
   autoConnectRoom?: string | null;
   onAutoConnectConsumed?: () => void;
   onToggleDevMode?: () => void;
@@ -172,6 +195,12 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
   initialRoom,
   edition,
   devMode = false,
+  connectionMode = 'room',
+  onChangeConnectionMode,
+  telegramIdentity,
+  telegramConfig,
+  initialTelegramDm = '',
+  onUpdateManualTelegramUsername,
   autoConnectRoom = null,
   onAutoConnectConsumed,
   onToggleDevMode,
@@ -299,6 +328,60 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
   const [connStatus, setConnStatus] = useState<'disconnected' | 'connecting' | 'connected' | 'local_connected' | 'error'>('disconnected');
   const [connStatusDetail, setConnStatusDetail] = useState<string>('');
   const [takenPregensFromDm, setTakenPregensFromDm] = useState<{ pregenId: string; peerId: string }[]>([]);
+
+  // Telegram Mini App connection state
+  const [tgPlayerUsername, setTgPlayerUsername] = useState<string>(() => normalizeTelegramUsername(telegramIdentity?.username));
+  const tgPlayerUsernameRef = useRef(tgPlayerUsername);
+  tgPlayerUsernameRef.current = tgPlayerUsername;
+  const [tgDmTarget, setTgDmTarget] = useState<string>(() =>
+    normalizeTelegramUsername(initialTelegramDm || extractDmFromRoomCode(autoConnectRoom || initialRoom))
+  );
+  const [tgInvites, setTgInvites] = useState<TelegramSessionCard[]>([]);
+  const [tgInvitesLoading, setTgInvitesLoading] = useState<boolean>(false);
+  const [tgConnectError, setTgConnectError] = useState<string | null>(null);
+  const [tgResolveHint, setTgResolveHint] = useState<string | null>(null);
+  const [asyncModeActive, setAsyncModeActive] = useState<boolean>(false);
+  const asyncModeActiveRef = useRef<boolean>(false);
+  asyncModeActiveRef.current = asyncModeActive;
+  const [asyncFeed, setAsyncFeed] = useState<AsyncFeedEntry[]>([]);
+  const [asyncToast, setAsyncToast] = useState<string | null>(null);
+  const connStatusRef = useRef(connStatus);
+  connStatusRef.current = connStatus;
+  const roomCodeRef = useRef(roomCode);
+  roomCodeRef.current = roomCode;
+  const telegramIdentityRef = useRef(telegramIdentity);
+  telegramIdentityRef.current = telegramIdentity;
+
+  useEffect(() => {
+    if (telegramIdentity?.username && (!tgPlayerUsername || telegramIdentity.verified)) {
+      setTgPlayerUsername(normalizeTelegramUsername(telegramIdentity.username));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [telegramIdentity?.username, telegramIdentity?.verified]);
+
+  useEffect(() => {
+    if (initialTelegramDm) {
+      setTgDmTarget(normalizeTelegramUsername(initialTelegramDm));
+    }
+  }, [initialTelegramDm]);
+
+  const refreshTgInvites = async (overrideUsername?: string) => {
+    const uname = normalizeTelegramUsername(overrideUsername ?? tgPlayerUsernameRef.current);
+    if (!uname && !telegramIdentityRef.current?.initData) {
+      setTgInvites([]);
+      return;
+    }
+    setTgInvitesLoading(true);
+    try {
+      const list = await fetchTelegramInvites({
+        playerUsername: uname,
+        initData: telegramIdentityRef.current?.initData,
+      });
+      setTgInvites(list);
+    } finally {
+      setTgInvitesLoading(false);
+    }
+  };
   const simRef = useRef<PlayerDevSimulator | null>(null);
   const simStartedRef = useRef<boolean>(false);
   const preSimHpRef = useRef<number | null>(null);
@@ -807,8 +890,15 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
     const eff = getEffectiveAbilities(c);
     const cbt = OSE.gCombat(c.charClass, c.level, edition);
     const sv = OSE.gSave(c.charClass, c.level, edition, r, eff.con);
+    const tgId = telegramIdentityRef.current;
+    const effectiveTgUser = normalizeTelegramUsername(tgPlayerUsernameRef.current || tgId?.username);
     return {
       clientPersistentId: persistentClientIdRef.current || myPeerId,
+      telegramUsername: effectiveTgUser || undefined,
+      telegramUserId: tgId?.id,
+      telegramFirstName: tgId?.firstName || undefined,
+      telegramPhotoUrl: tgId?.photoUrl || undefined,
+      telegramInitData: tgId?.initData || undefined,
       charSnapshot: { ...c, selectedArmorName: selectedArmorFilter },
       computed: {
         acAsc: ac.acAsc,
@@ -825,12 +915,58 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
     };
   };
 
+  const queueAsyncActionIfNeeded = (env: P2PEnvelope) => {
+    const dmUser = extractDmFromRoomCode(roomCodeRef.current);
+    if (!dmUser) return;
+    const isDirect = connStatusRef.current === 'connected' || connStatusRef.current === 'local_connected';
+    // Always queue in async mode when DM is not directly reachable via P2P
+    if (isDirect && !asyncModeActiveRef.current) return;
+    const supported = new Set([
+      'PLAYER_REGISTER',
+      'PLAYER_UPDATE',
+      'PLAYER_DECLARATION',
+      'PLAYER_TURN_ACTION',
+      'PLAYER_ACTION',
+      'SUBMIT_ACTION',
+      'DECLARE_ACTION',
+      'SAVE_ROLL_RESULT',
+      'PLAYER_ROLL',
+      'FREE_DICE_ROLL',
+      'ROLL_RESULT',
+      'GROUND_PICKUP',
+      'LIGHT_TOGGLE',
+      'SPELL_CAST',
+    ]);
+    if (!supported.has(env.type)) return;
+    const tgId = telegramIdentityRef.current;
+    const meUser = normalizeTelegramUsername(tgPlayerUsernameRef.current || tgId?.username);
+    void submitAsyncPlayerAction({
+      dmUsername: dmUser,
+      peerId: persistentClientIdRef.current || myPeerId,
+      telegramUsername: meUser || undefined,
+      initData: tgId?.initData,
+      playerName: charRef.current.name || (meUser ? `@${meUser}` : 'Aventurero'),
+      envelope: env,
+    }).then((res) => {
+      if (res.ok && !isDirect) {
+        setAsyncToast(`Guardado en buzón de @${dmUser}`);
+        window.setTimeout(() => setAsyncToast(null), 2600);
+      }
+    });
+  };
+
   const sendToHost = (env: P2PEnvelope) => {
     if (simActive && simRef.current) {
       simRef.current.handlePlayerEnvelope(env);
       return;
     }
-    clientRef.current?.send(env);
+    const isDirect = connStatusRef.current === 'connected' || connStatusRef.current === 'local_connected';
+    if (isDirect) {
+      clientRef.current?.send(env);
+    }
+    if (isTelegramRoomCode(roomCodeRef.current)) {
+      queueAsyncActionIfNeeded(env);
+    }
   };
 
   const showNextDramaticBanner = () => {
@@ -1387,6 +1523,18 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
             }
             break;
           }
+          case 'TG_INVITE_REJECT': {
+            clientRef.current?.destroy();
+            clientRef.current = null;
+            setConnStatus('disconnected');
+            setCombatActive(false);
+            setDialog({
+              title: 'ACCESO RESTRINGIDO',
+              message: String(p.message || 'Esta mesa solo permite la entrada a @usuarios invitados por el Árbitro.'),
+              mode: 'alert',
+            });
+            break;
+          }
         }
   };
 
@@ -1495,6 +1643,41 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
     }
   }, [combatActive, combatMapDismissed, snippet?.dataUrl, lastDmSnippet, activeCropKind]);
 
+  const pullAsyncSnapshot = async (dmUser: string) => {
+    const cleanDm = normalizeTelegramUsername(dmUser);
+    if (!cleanDm) return;
+    const tgId = telegramIdentityRef.current;
+    const meUser = normalizeTelegramUsername(tgPlayerUsernameRef.current || tgId?.username);
+    const res = await fetchAsyncTableState({
+      dmUsername: cleanDm,
+      playerUsername: meUser || undefined,
+      initData: tgId?.initData,
+    });
+    if (!res.ok) {
+      if (res.error && /invitad/i.test(res.error)) {
+        handleHostMessageRef.current({
+          type: 'TG_INVITE_REJECT',
+          payload: { message: res.error },
+        });
+      }
+      return;
+    }
+    setAsyncModeActive(true);
+    asyncModeActiveRef.current = true;
+    if (Array.isArray(res.feed)) {
+      setAsyncFeed(res.feed);
+    }
+    if (res.snippet) {
+      handleHostMessageRef.current({ type: 'SYNC_SNIPPET', payload: { snippet: res.snippet } });
+    }
+    if (res.syncState) {
+      handleHostMessageRef.current({ type: 'SYNC_STATE', payload: res.syncState });
+    }
+    if (connStatusRef.current !== 'connected' && connStatusRef.current !== 'local_connected') {
+      setConnStatusDetail(`Modo asíncrono activo · Mesa guardada de @${cleanDm}`);
+    }
+  };
+
   const connectToRoom = (targetRoom: string) => {
     if (simActive) {
       stopDevSimulation();
@@ -1505,6 +1688,10 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
     }
     const cleanRoom = targetRoom.trim() || 'MESA-OSE-01';
     setRoomCode(cleanRoom);
+    roomCodeRef.current = cleanRoom;
+    const tgDm = extractDmFromRoomCode(cleanRoom);
+    setAsyncModeActive(Boolean(tgDm));
+    asyncModeActiveRef.current = Boolean(tgDm);
     setSnippet(null);
     setCombatActive(false);
     setCombatPhase('idle');
@@ -1516,6 +1703,29 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
     lastOpenedDeclRoundRef.current = 0;
     latestMyCombatantRef.current = null;
     setConnStatusDetail(`Conectando con mesa ${cleanRoom}...`);
+
+    if (tgDm) {
+      void pullAsyncSnapshot(tgDm).then(() => {
+        // Also queue PLAYER_REGISTER so the DM sees the player even if offline right now
+        const tgId = telegramIdentityRef.current;
+        const meUser = normalizeTelegramUsername(tgPlayerUsernameRef.current || tgId?.username);
+        void submitAsyncPlayerAction({
+          dmUsername: tgDm,
+          peerId: persistentClientIdRef.current || myPeerId,
+          telegramUsername: meUser || undefined,
+          initData: tgId?.initData,
+          playerName: charRef.current.name || (meUser ? `@${meUser}` : 'Aventurero'),
+          envelope: {
+            type: 'PLAYER_REGISTER',
+            payload: {
+              ...buildNetworkPayloadRef.current(),
+              clientPersistentId: persistentClientIdRef.current || myPeerId,
+            },
+          },
+        });
+      });
+    }
+
     const client = new OSEP2PClient(cleanRoom, persistentClientIdRef.current || myPeerId, {
       onStatusChange: (status, detail) => {
         setConnStatus(status);
@@ -4623,9 +4833,22 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                 {edition === '2026' ? 'OSE 2026' : 'OSE BASIC'} ⇄
               </button>
             )}
-            <span className="trait-badge" style={{ margin: 0, background: isConnected ? '#1b5e20' : '#444' }}>
-              {simActive ? 'SIMULADOR DEV' : isConnected ? `CONECTADO (${roomCode})` : 'FICHA LOCAL'}
+            <span className="trait-badge" style={{ margin: 0, background: isConnected ? '#1b5e20' : asyncModeActive ? '#0369a1' : '#444' }}>
+              {simActive
+                ? 'SIMULADOR DEV'
+                : isConnected
+                  ? isTelegramRoomCode(roomCode)
+                    ? `TG: @${extractDmFromRoomCode(roomCode)}`
+                    : `CONECTADO (${roomCode})`
+                  : asyncModeActive && isTelegramRoomCode(roomCode)
+                    ? `ASÍNCRONO (@${extractDmFromRoomCode(roomCode)})`
+                    : 'FICHA LOCAL'}
             </span>
+            {asyncToast && (
+              <span className="trait-badge" style={{ margin: 0, background: '#0c4a6e' }}>
+                {asyncToast}
+              </span>
+            )}
           </div>
         </div>
         )}
@@ -6414,8 +6637,21 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                 type="button"
                 id="btn-connect-table"
                 className={`btn-plug ${isConnected ? 'connected' : ''}`}
-                title={isConnected ? `Conectado a ${roomCode}` : 'Conectar a la Mesa'}
-                onClick={() => setShowConnectModal(true)}
+                title={
+                  isConnected
+                    ? isTelegramRoomCode(roomCode)
+                      ? `Conectado a @${extractDmFromRoomCode(roomCode)} (Telegram)`
+                      : `Conectado a ${roomCode}`
+                    : 'Conectar a la Mesa'
+                }
+                onClick={() => {
+                  setTgConnectError(null);
+                  setTgResolveHint(null);
+                  setShowConnectModal(true);
+                  if (connectionMode === 'telegram') {
+                    void refreshTgInvites();
+                  }
+                }}
               >
                 <svg viewBox="0 0 24 24">
                   <path d="M8 2v4M16 2v4M6 6h12l-1 5a5 5 0 0 1-10 0L6 6z" />
@@ -6639,65 +6875,318 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
       {/* MODALES DEL JUGADOR */}
       {showConnectModal && (
         <div className="modal-overlay" style={{ zIndex: 100040 }} onClick={(e) => { if (e.target === e.currentTarget) setShowConnectModal(false); }}>
-          <div className="modal-content" style={{ maxWidth: '360px' }}>
+          <div className="modal-content" style={{ maxWidth: '390px', width: '100%' }}>
             <div className="modal-header">
-              <h3 style={{ color: 'white', margin: 0 }}>CONEXIÓN A MESA P2P</h3>
+              <h3 style={{ color: 'white', margin: 0 }}>
+                {connectionMode === 'telegram' ? 'CONECTAR POR TELEGRAM' : 'CONEXIÓN A MESA P2P'}
+              </h3>
               <button type="button" className="btn-delete" onClick={() => setShowConnectModal(false)}>
                 ✕
               </button>
             </div>
             <div className="modal-body" style={{ padding: '15px', gap: '10px' }}>
-              <span className="bold" style={{ fontSize: '0.8rem', fontFamily: 'var(--font-heading)' }}>
-                CÓDIGO DE SALA DEL ÁRBITRO:
-              </span>
-              <input
-                type="text"
-                className="dm-input"
-                value={roomCode}
-                onChange={(e) => setRoomCode(e.target.value)}
-                style={{ textAlign: 'center', fontWeight: 'bold' }}
-              />
-              {connStatus !== 'disconnected' && connStatusDetail && (
-                <div
-                  style={{
-                    fontSize: '0.76rem',
-                    textAlign: 'center',
-                    padding: '4px 8px',
-                    borderRadius: '2px',
-                    background: isConnected ? '#e8f5e9' : connStatus === 'error' ? '#ffebee' : '#fff8e1',
-                    color: isConnected ? '#1b5e20' : connStatus === 'error' ? '#b71c1c' : '#856404',
-                    border: `1px solid ${isConnected ? '#a5d6a7' : connStatus === 'error' ? '#ef9a9a' : '#ffe082'}`,
-                  }}
-                >
-                  {connStatusDetail}
+              {onChangeConnectionMode && (
+                <div className="edition-switch-track" role="radiogroup" aria-label="Método de conexión">
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={connectionMode === 'telegram'}
+                    className={`edition-switch-btn ${connectionMode === 'telegram' ? 'active' : ''}`}
+                    style={{ padding: '6px' }}
+                    onClick={() => {
+                      setTgConnectError(null);
+                      setTgResolveHint(null);
+                      onChangeConnectionMode('telegram');
+                      void refreshTgInvites();
+                    }}
+                  >
+                    <span className="edition-btn-title" style={{ fontSize: '0.78rem', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                      <Send size={12} /> TELEGRAM (@)
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={connectionMode === 'room'}
+                    className={`edition-switch-btn ${connectionMode === 'room' ? 'active' : ''}`}
+                    style={{ padding: '6px' }}
+                    onClick={() => {
+                      setTgConnectError(null);
+                      setTgResolveHint(null);
+                      onChangeConnectionMode('room');
+                    }}
+                  >
+                    <span className="edition-btn-title" style={{ fontSize: '0.78rem' }}>CÓDIGO DE SALA</span>
+                  </button>
                 </div>
               )}
-              <button
-                type="button"
-                className="btn-rest"
-                style={{ justifyContent: 'center' }}
-                onClick={() => {
-                  connectToRoom(roomCode);
-                  setShowConnectModal(false);
-                }}
-              >
-                {isConnected ? 'RECONECTAR A SALA' : connStatus === 'connecting' ? 'REINTENTAR CONEXIÓN' : 'CONECTAR A LA MESA'}
-              </button>
-              {isConnected && (
-                <button
-                  type="button"
-                  className="btn-action btn-danger"
-                  style={{ justifyContent: 'center', padding: '7px' }}
-                  onClick={() => {
-                    clientRef.current?.destroy();
-                    clientRef.current = null;
-                    setConnStatus('disconnected');
-                    setCombatActive(false);
-                    setShowConnectModal(false);
-                  }}
-                >
-                  DESCONECTAR
-                </button>
+
+              {connectionMode === 'telegram' ? (
+                <>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                    <span className="bold" style={{ fontSize: '0.76rem', fontFamily: 'var(--font-heading)', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                      <span>TU @USUARIO DE TELEGRAM:</span>
+                      {telegramIdentity?.verified && (
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '3px', color: '#166534', fontSize: '0.68rem' }}>
+                          <ShieldCheck size={12} /> VERIFICADO
+                        </span>
+                      )}
+                    </span>
+                    <input
+                      type="text"
+                      className="dm-input"
+                      placeholder="@tu_usuario"
+                      value={tgPlayerUsername ? `@${tgPlayerUsername}` : ''}
+                      readOnly={Boolean(telegramIdentity?.inTelegram && telegramIdentity?.verified && telegramIdentity?.username)}
+                      onChange={(e) => {
+                        const clean = sanitizeTelegramUsernameInput(e.target.value);
+                        setTgPlayerUsername(clean);
+                        onUpdateManualTelegramUsername?.(clean);
+                        if (tgConnectError) setTgConnectError(null);
+                      }}
+                      style={{ textAlign: 'center', fontWeight: 'bold' }}
+                    />
+                  </div>
+
+                  {/* Invitaciones activas detectadas */}
+                  <div style={{ border: '1px solid #000', padding: '8px', background: '#fafafa' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
+                      <span style={{ fontFamily: 'var(--font-heading)', fontWeight: 700, fontSize: '0.74rem' }}>
+                        INVITACIONES ACTIVAS ({tgInvites.length})
+                      </span>
+                      <button
+                        type="button"
+                        className="btn-action clickable"
+                        style={{ padding: '2px 6px', fontSize: '0.68rem', display: 'inline-flex', alignItems: 'center', gap: '3px' }}
+                        onClick={() => void refreshTgInvites()}
+                        disabled={tgInvitesLoading}
+                      >
+                        <RefreshCw size={11} /> {tgInvitesLoading ? 'Buscando...' : 'Buscar'}
+                      </button>
+                    </div>
+                    {tgInvites.length === 0 ? (
+                      <div style={{ fontSize: '0.72rem', color: '#666', fontStyle: 'italic', textAlign: 'center' }}>
+                        {tgPlayerUsername
+                          ? `Sin invitaciones pendientes para @${tgPlayerUsername}. También puedes introducir el @usuario del Árbitro abajo.`
+                          : 'Introduce tu @usuario y pulsa Buscar para ver mesas donde te hayan invitado.'}
+                      </div>
+                    ) : (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
+                        {tgInvites.map((inv) => (
+                          <div
+                            key={inv.dmUsername}
+                            style={{
+                              display: 'flex',
+                              justifyContent: 'space-between',
+                              alignItems: 'center',
+                              gap: '6px',
+                              border: '1px solid #000',
+                              background: '#fff',
+                              padding: '5px 8px',
+                            }}
+                          >
+                            <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+                              <strong style={{ fontFamily: 'var(--font-heading)', fontSize: '0.8rem' }}>
+                                @{inv.dmUsername}
+                              </strong>
+                              <span style={{ fontSize: '0.68rem', color: '#555' }}>
+                                {inv.dmName} · {inv.edition === '2026' ? 'OSE 2026' : 'OSE Basic'}
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              className="btn-rest clickable"
+                              style={{ padding: '4px 10px', fontSize: '0.72rem' }}
+                              onClick={() => {
+                                setTgDmTarget(inv.dmUsername);
+                                connectToRoom(inv.roomCode || buildTelegramRoomCode(inv.dmUsername));
+                                setShowConnectModal(false);
+                              }}
+                            >
+                              UNIRSE
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                    <span className="bold" style={{ fontSize: '0.76rem', fontFamily: 'var(--font-heading)' }}>
+                      @USUARIO DEL ÁRBITRO (DM):
+                    </span>
+                    <input
+                      type="text"
+                      className="dm-input"
+                      placeholder="@usuario_del_dm"
+                      value={tgDmTarget ? `@${tgDmTarget}` : ''}
+                      onChange={(e) => {
+                        setTgDmTarget(sanitizeTelegramUsernameInput(e.target.value));
+                        if (tgConnectError) setTgConnectError(null);
+                        if (tgResolveHint) setTgResolveHint(null);
+                      }}
+                      style={{ textAlign: 'center', fontWeight: 'bold' }}
+                    />
+                  </div>
+
+                  {tgResolveHint && (
+                    <div style={{ fontSize: '0.72rem', textAlign: 'center', background: '#e0f2fe', color: '#0c4a6e', border: '1px solid #0369a1', padding: '4px 8px' }}>
+                      {tgResolveHint}
+                    </div>
+                  )}
+                  {tgConnectError && (
+                    <div style={{ fontSize: '0.74rem', textAlign: 'center', color: '#b71c1c', fontWeight: 700 }}>
+                      {tgConnectError}
+                    </div>
+                  )}
+                  {connStatus !== 'disconnected' && connStatusDetail && (
+                    <div
+                      style={{
+                        fontSize: '0.76rem',
+                        textAlign: 'center',
+                        padding: '4px 8px',
+                        borderRadius: '2px',
+                        background: isConnected ? '#e8f5e9' : connStatus === 'error' ? '#ffebee' : '#fff8e1',
+                        color: isConnected ? '#1b5e20' : connStatus === 'error' ? '#b71c1c' : '#856404',
+                        border: `1px solid ${isConnected ? '#a5d6a7' : connStatus === 'error' ? '#ef9a9a' : '#ffe082'}`,
+                      }}
+                    >
+                      {connStatusDetail}
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    className="btn-rest"
+                    style={{ justifyContent: 'center' }}
+                    onClick={async () => {
+                      const cleanDm = normalizeTelegramUsername(tgDmTarget);
+                      if (!cleanDm) {
+                        setTgConnectError('Introduce un @usuario válido del Árbitro (mínimo 3 caracteres).');
+                        return;
+                      }
+                      const cleanMe = normalizeTelegramUsername(tgPlayerUsername);
+                      if (cleanMe) onUpdateManualTelegramUsername?.(cleanMe);
+                      const resolved = await resolveTelegramTable({
+                        dmUsername: cleanDm,
+                        playerUsername: cleanMe,
+                        initData: telegramIdentity?.initData,
+                      });
+                      if (resolved.active && resolved.session?.inviteOnly && !resolved.isInvited) {
+                        setTgResolveHint(`Aviso: @${cleanDm} tiene la mesa en modo "Solo invitados".`);
+                      }
+                      connectToRoom(resolved.roomCode || buildTelegramRoomCode(cleanDm));
+                      setShowConnectModal(false);
+                    }}
+                  >
+                    {tgDmTarget ? `CONECTAR A @${normalizeTelegramUsername(tgDmTarget) || tgDmTarget}` : 'CONECTAR POR TELEGRAM'}
+                  </button>
+                  {isConnected && (
+                    <button
+                      type="button"
+                      className="btn-action btn-danger"
+                      style={{ justifyContent: 'center', padding: '7px' }}
+                      onClick={() => {
+                        clientRef.current?.destroy();
+                        clientRef.current = null;
+                        setConnStatus('disconnected');
+                        setCombatActive(false);
+                        setShowConnectModal(false);
+                      }}
+                    >
+                      DESCONECTAR
+                    </button>
+                  )}
+                  {asyncModeActive && isTelegramRoomCode(roomCode) && (
+                    <div style={{ border: '1px solid #0369a1', background: '#f0f9ff', padding: '7px 8px', display: 'flex', flexDirection: 'column', gap: '5px' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
+                        <strong style={{ fontFamily: 'var(--font-heading)', fontSize: '0.72rem', color: '#0c4a6e' }}>
+                          ACTIVIDAD ASÍNCRONA
+                        </strong>
+                        <button
+                          type="button"
+                          className="btn-action clickable"
+                          style={{ padding: '2px 6px', fontSize: '0.68rem' }}
+                          onClick={() => void pullAsyncSnapshot(extractDmFromRoomCode(roomCode))}
+                        >
+                          Sincronizar ahora
+                        </button>
+                      </div>
+                      {asyncFeed.length === 0 ? (
+                        <div style={{ fontSize: '0.7rem', color: '#475569', fontStyle: 'italic' }}>
+                          Las acciones y tiradas se guardan en el servidor aunque el Árbitro cierre Telegram.
+                        </div>
+                      ) : (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '3px', maxHeight: '110px', overflowY: 'auto' }}>
+                          {asyncFeed.slice(-6).reverse().map((entry) => (
+                            <div key={entry.id} style={{ fontSize: '0.69rem', color: '#1e293b', borderBottom: '1px dashed #cbd5e1', paddingBottom: '2px' }}>
+                              <strong>{entry.author}:</strong> {entry.text}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                  {telegramConfig?.botConfigured && (
+                    <div style={{ fontSize: '0.68rem', textAlign: 'center', color: '#555', fontStyle: 'italic' }}>
+                      Verificación criptográfica de Telegram activa en el servidor.
+                    </div>
+                  )}
+                </>
+              ) : (
+                <>
+                  <span className="bold" style={{ fontSize: '0.8rem', fontFamily: 'var(--font-heading)' }}>
+                    CÓDIGO DE SALA DEL ÁRBITRO:
+                  </span>
+                  <input
+                    type="text"
+                    className="dm-input"
+                    value={roomCode}
+                    onChange={(e) => setRoomCode(e.target.value)}
+                    style={{ textAlign: 'center', fontWeight: 'bold' }}
+                  />
+                  {connStatus !== 'disconnected' && connStatusDetail && (
+                    <div
+                      style={{
+                        fontSize: '0.76rem',
+                        textAlign: 'center',
+                        padding: '4px 8px',
+                        borderRadius: '2px',
+                        background: isConnected ? '#e8f5e9' : connStatus === 'error' ? '#ffebee' : '#fff8e1',
+                        color: isConnected ? '#1b5e20' : connStatus === 'error' ? '#b71c1c' : '#856404',
+                        border: `1px solid ${isConnected ? '#a5d6a7' : connStatus === 'error' ? '#ef9a9a' : '#ffe082'}`,
+                      }}
+                    >
+                      {connStatusDetail}
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    className="btn-rest"
+                    style={{ justifyContent: 'center' }}
+                    onClick={() => {
+                      connectToRoom(roomCode);
+                      setShowConnectModal(false);
+                    }}
+                  >
+                    {isConnected ? 'RECONECTAR A SALA' : connStatus === 'connecting' ? 'REINTENTAR CONEXIÓN' : 'CONECTAR A LA MESA'}
+                  </button>
+                  {isConnected && (
+                    <button
+                      type="button"
+                      className="btn-action btn-danger"
+                      style={{ justifyContent: 'center', padding: '7px' }}
+                      onClick={() => {
+                        clientRef.current?.destroy();
+                        clientRef.current = null;
+                        setConnStatus('disconnected');
+                        setCombatActive(false);
+                        setShowConnectModal(false);
+                      }}
+                    >
+                      DESCONECTAR
+                    </button>
+                  )}
+                </>
               )}
             </div>
           </div>

@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Send, ShieldCheck } from 'lucide-react';
 import { DramaticBanner, pickEnemyDeathLine, pickPcDeathLine, type DramaticBannerData } from '../common/DramaticBanner';
+import { TelegramSetupModal } from '../common/TelegramSetupModal';
 import { BESTIARIO } from '../../data/bestiary';
 import { getSpellsDb } from '../../data/spells2026';
 import { TESOROS } from '../../data/treasures';
@@ -64,6 +66,21 @@ import {
 } from '../../data/quickstartAdventure';
 import { OSEP2PHost } from '../../services/p2p';
 import {
+  ackAsyncInbox,
+  buildTelegramRoomCode,
+  fetchAsyncInbox,
+  normalizeTelegramChatId,
+  normalizeTelegramUsername,
+  publishAsyncTableSnapshot,
+  registerTelegramSession,
+  sanitizeTelegramUsernameInput,
+  sendTelegramGroupNotification,
+  verifyTelegramInitDataRemote,
+  type AsyncFeedEntry,
+  type TelegramConfig,
+  type TelegramIdentity,
+} from '../../services/telegram';
+import {
   MERCENARY_PRESETS,
   bestiaryMonsterToAllyCandidate,
   countPatronAllies,
@@ -93,6 +110,7 @@ import type {
   CombatPhase,
   Combatant,
   ConnectedPlayer,
+  ConnectionMode,
   CoverLevel,
   DiceNarrative,
   GridCalibration,
@@ -159,6 +177,11 @@ interface DMViewProps {
   initialRoom?: string;
   edition: RuleEdition;
   devMode?: boolean;
+  connectionMode?: ConnectionMode;
+  onChangeConnectionMode?: (mode: ConnectionMode) => void;
+  telegramIdentity?: TelegramIdentity;
+  telegramConfig?: TelegramConfig;
+  onUpdateManualTelegramUsername?: (username: string) => void;
   onToggleDevMode?: () => void;
   onChangeEdition?: (ed: RuleEdition) => void;
   onExitToHub: () => void;
@@ -682,7 +705,19 @@ function findSpawnCellNear(
   return getFreeCellPos(existing, baseCol, baseRow, cal, size);
 }
 
-export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = false, onToggleDevMode, onChangeEdition, onExitToHub }) => {
+export const DMView: React.FC<DMViewProps> = ({
+  initialRoom,
+  edition,
+  devMode = false,
+  connectionMode = 'room',
+  onChangeConnectionMode,
+  telegramIdentity,
+  telegramConfig,
+  onUpdateManualTelegramUsername,
+  onToggleDevMode,
+  onChangeEdition,
+  onExitToHub,
+}) => {
   const devTapTimesRef = useRef<number[]>([]);
   const seqQueueRef = useRef<{
     steps: {
@@ -721,6 +756,126 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
   roomInputRef.current = roomInput;
   const [dmName, setDmName] = useState('Árbitro');
   const [p2pStatusText, setP2pStatusText] = useState('0 Jugadores en línea');
+
+  // Telegram Mini App & @username invites state
+  const [dmTgUsername, setDmTgUsername] = useState<string>(() => normalizeTelegramUsername(telegramIdentity?.username));
+  const dmTgUsernameRef = useRef(dmTgUsername);
+  dmTgUsernameRef.current = dmTgUsername;
+  const [tgInvitedUsernames, setTgInvitedUsernames] = useState<string[]>(() => {
+    try {
+      const saved = localStorage.getItem('ose_dm_tg_invites_v1');
+      if (!saved) return [];
+      const parsed = JSON.parse(saved);
+      return Array.isArray(parsed) ? parsed.map((u) => normalizeTelegramUsername(String(u))).filter(Boolean) : [];
+    } catch {
+      return [];
+    }
+  });
+  const tgInvitedRef = useRef<string[]>(tgInvitedUsernames);
+  tgInvitedRef.current = tgInvitedUsernames;
+  const [tgInviteOnly, setTgInviteOnly] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('ose_dm_tg_invite_only_v1') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const tgInviteOnlyRef = useRef(tgInviteOnly);
+  tgInviteOnlyRef.current = tgInviteOnly;
+  const [tgLoginInviteInput, setTgLoginInviteInput] = useState('');
+  const [tgLoginError, setTgLoginError] = useState<string | null>(null);
+  const [tgPasscode, setTgPasscode] = useState('');
+  const [tgChatId, setTgChatId] = useState<string>(() => {
+    try {
+      return localStorage.getItem('ose_dm_tg_chat_id_v1') || '';
+    } catch {
+      return '';
+    }
+  });
+  const tgChatIdRef = useRef(tgChatId);
+  tgChatIdRef.current = tgChatId;
+  const [asyncFeed, setAsyncFeed] = useState<AsyncFeedEntry[]>([]);
+  const [asyncSyncStatus, setAsyncSyncStatus] = useState<string>('');
+  const [asyncSyncBusy, setAsyncSyncBusy] = useState(false);
+  const [showTgInvitesModal, setShowTgInvitesModal] = useState(false);
+  const [activeSessionIsTg, setActiveSessionIsTg] = useState(false);
+  const activeSessionIsTgRef = useRef(activeSessionIsTg);
+  activeSessionIsTgRef.current = activeSessionIsTg;
+  const tgSessionTokenRef = useRef<string | null>(null);
+  const dmMessageHandlerRef = useRef<((peerId: string, env: any) => void) | null>(null);
+  const asyncPublishTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (telegramIdentity?.username && (!dmTgUsername || telegramIdentity.verified)) {
+      setDmTgUsername(normalizeTelegramUsername(telegramIdentity.username));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [telegramIdentity?.username, telegramIdentity?.verified]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('ose_dm_tg_invites_v1', JSON.stringify(tgInvitedUsernames));
+    } catch {
+      // ignore storage errors
+    }
+  }, [tgInvitedUsernames]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('ose_dm_tg_invite_only_v1', tgInviteOnly ? '1' : '0');
+    } catch {
+      // ignore storage errors
+    }
+  }, [tgInviteOnly]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('ose_dm_tg_chat_id_v1', tgChatId);
+    } catch {
+      // ignore storage errors
+    }
+  }, [tgChatId]);
+
+  const syncTelegramDirectory = async (
+    nextInvites: string[] = tgInvitedRef.current,
+    nextInviteOnly: boolean = tgInviteOnlyRef.current,
+    targetDm: string = dmTgUsernameRef.current
+  ) => {
+    const cleanDm = normalizeTelegramUsername(targetDm);
+    if (!cleanDm) return { ok: false, error: 'Usuario de Telegram inválido.' };
+    const res = await registerTelegramSession({
+      dmUsername: cleanDm,
+      dmName: dmName || `@${cleanDm}`,
+      edition,
+      invitedUsernames: nextInvites,
+      inviteOnly: nextInviteOnly,
+      asyncEnabled: true,
+      chatId: normalizeTelegramChatId(tgChatIdRef.current) || undefined,
+      passcode: tgPasscode.trim() || undefined,
+      initData: telegramIdentity?.initData,
+      sessionToken: tgSessionTokenRef.current,
+    });
+    if (res.ok && res.sessionToken) {
+      tgSessionTokenRef.current = res.sessionToken;
+    }
+    return res;
+  };
+
+  useEffect(() => {
+    if (!loggedIn || !activeSessionIsTgRef.current) return;
+    void syncTelegramDirectory(tgInvitedUsernames, tgInviteOnly, dmTgUsernameRef.current);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [edition, tgInvitedUsernames, tgInviteOnly, tgChatId]);
+
+  // Keep async Telegram sessions alive on the server even when the DM closes Telegram!
+  useEffect(() => {
+    return () => {
+      if (asyncPublishTimerRef.current !== null) {
+        window.clearTimeout(asyncPublishTimerRef.current);
+        asyncPublishTimerRef.current = null;
+      }
+    };
+  }, []);
 
   // Host & Players
   const hostRef = useRef<OSEP2PHost | null>(null);
@@ -1372,18 +1527,174 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
     });
   };
 
+  const buildSyncStateSnapshot = (overrides?: {
+    combatActive?: boolean;
+    phase?: CombatPhase;
+    roundNumber?: number;
+    isFreeSurpriseRound?: boolean;
+    roundIsSimultaneous?: boolean;
+    combatants?: Combatant[];
+    activeSide?: 'pcs' | 'monsters' | null;
+    activeActorId?: string | null;
+    gridCalibration?: GridCalibration;
+    groundItems?: GroundItem[];
+    masterClock?: MasterClock;
+    spawnBandActive?: boolean;
+    playerHpVisibility?: 'self' | 'party';
+  }) => {
+    const curPlayers = playersRef.current;
+    const partyList = Object.values(curPlayers)
+      .filter((p) => p.isConnected)
+      .map((p) => ({ peerId: p.peerId, name: p.name }));
+    const takenPregens = Object.values(curPlayers)
+      .filter((p) => p.isConnected && !p.peerId.startsWith('bot_'))
+      .map((p) => ({
+        pregenId: p.pregenId || getPregenIdFromCharacter(p.savedSnapshot) || '',
+        peerId: p.peerId,
+        name: p.name,
+      }))
+      .filter((t) => Boolean(t.pregenId));
+    const rawCal = overrides?.gridCalibration ?? gridCalRef.current;
+    const lightGridCal: GridCalibration = {
+      ...rawCal,
+      url: '',
+      playerUrl: undefined,
+    };
+    return {
+      edition: editionRef.current,
+      houseRules2026: houseRules2026Ref.current,
+      combatActive: overrides?.combatActive ?? combatActive,
+      phase: overrides?.phase ?? combatPhase,
+      roundNumber: overrides?.roundNumber ?? roundNumber,
+      isFreeSurpriseRound: overrides?.isFreeSurpriseRound ?? isFreeSurpriseRound,
+      roundIsSimultaneous: overrides?.roundIsSimultaneous ?? roundIsSimultaneous,
+      combatants: overrides?.combatants ?? combatantsRef.current,
+      activeSide: overrides?.activeSide !== undefined ? overrides.activeSide : activeSide,
+      activeActorId: overrides?.activeActorId !== undefined ? overrides.activeActorId : activeActorId,
+      gridCalibration: lightGridCal,
+      groundItems: overrides?.groundItems ?? groundItems,
+      partyList,
+      takenPregens,
+      masterClock: overrides?.masterClock ?? masterClock,
+      spawnBandActive: overrides?.spawnBandActive ?? spawnBandActive,
+      playerHpVisibility: overrides?.playerHpVisibility ?? settingsRef.current.playerHpVisibility,
+    };
+  };
+
+  const publishAsyncNow = async (feedEntry?: { author: string; kind: 'system' | 'dm' | 'player' | 'roll'; text: string }) => {
+    const cleanDm = normalizeTelegramUsername(dmTgUsernameRef.current);
+    if (!activeSessionIsTgRef.current || !cleanDm || !tgSessionTokenRef.current) return;
+    setAsyncSyncBusy(true);
+    try {
+      const ok = await publishAsyncTableSnapshot({
+        dmUsername: cleanDm,
+        sessionToken: tgSessionTokenRef.current,
+        initData: telegramIdentity?.initData,
+        chatId: normalizeTelegramChatId(tgChatIdRef.current) || undefined,
+        syncState: buildSyncStateSnapshot(),
+        snippet: (snippetRef.current as unknown as Record<string, unknown>) || null,
+        feedEntry,
+      });
+      if (ok) {
+        setAsyncSyncStatus(`Publicado ${new Date().toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' })}`);
+      }
+    } finally {
+      setAsyncSyncBusy(false);
+    }
+  };
+
+  const pullAsyncInboxNow = async (silent = false) => {
+    const cleanDm = normalizeTelegramUsername(dmTgUsernameRef.current);
+    if (!activeSessionIsTgRef.current || !cleanDm || !tgSessionTokenRef.current) return;
+    if (!silent) setAsyncSyncBusy(true);
+    try {
+      const inbox = await fetchAsyncInbox({
+        dmUsername: cleanDm,
+        sessionToken: tgSessionTokenRef.current,
+        initData: telegramIdentity?.initData,
+      });
+      if (inbox.feed.length > 0) {
+        setAsyncFeed(inbox.feed);
+      }
+      if (inbox.actions.length > 0 && dmMessageHandlerRef.current) {
+        const processedIds: string[] = [];
+        for (const action of inbox.actions) {
+          dmMessageHandlerRef.current(action.peerId, action.envelope);
+          processedIds.push(action.id);
+        }
+        await ackAsyncInbox({
+          dmUsername: cleanDm,
+          sessionToken: tgSessionTokenRef.current,
+          initData: telegramIdentity?.initData,
+          ids: processedIds,
+        });
+        addLog(`[ASÍNCRONO] ${processedIds.length} acción(es) recibida(s) desde el buzón de Telegram.`, 'sys-msg');
+        setAsyncSyncStatus(`${processedIds.length} acción(es) sincronizada(s)`);
+      } else if (!silent) {
+        setAsyncSyncStatus('Buzón al día');
+      }
+    } finally {
+      if (!silent) setAsyncSyncBusy(false);
+    }
+  };
+
   // Keep players synced automatically when core battle state changes
   useEffect(() => {
     if (!loggedIn) return;
     syncStateToPlayers();
+    if (activeSessionIsTgRef.current && tgSessionTokenRef.current) {
+      if (asyncPublishTimerRef.current !== null) {
+        window.clearTimeout(asyncPublishTimerRef.current);
+      }
+      asyncPublishTimerRef.current = window.setTimeout(() => {
+        asyncPublishTimerRef.current = null;
+        void publishAsyncNow();
+      }, 1200);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loggedIn, edition, houseRules2026, combatActive, combatPhase, roundNumber, isFreeSurpriseRound, roundIsSimultaneous, activeSide, activeActorId, combatants, groundItems, gridCal, snippet, masterClock, spawnBandActive, players, settings.playerHpVisibility]);
+
+  // Periodically check the async Telegram inbox while the DM console is open
+  useEffect(() => {
+    if (!loggedIn || !activeSessionIsTg) return;
+    void pullAsyncInboxNow(true);
+    const interval = window.setInterval(() => {
+      void pullAsyncInboxNow(true);
+    }, 15000);
+    return () => window.clearInterval(interval);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loggedIn, activeSessionIsTg]);
 
   // =========================================================================
   // P2P SESSION HOST INITIALIZATION
   // =========================================================================
-  const startSession = () => {
-    const cleanRoom = roomInput.trim() || 'MESA-OSE-01';
+  const startSession = async () => {
+    setTgLoginError(null);
+    let cleanRoom = roomInput.trim() || 'MESA-OSE-01';
+    const isTgMode = connectionMode === 'telegram';
+    if (isTgMode) {
+      const cleanDm = normalizeTelegramUsername(dmTgUsername);
+      if (!cleanDm) {
+        setTgLoginError('Introduce tu @usuario de Telegram (solo letras, números y _, mínimo 3 caracteres).');
+        return;
+      }
+      const reg = await syncTelegramDirectory(tgInvitedRef.current, tgInviteOnlyRef.current, cleanDm);
+      if (!reg.ok && reg.error && reg.error.includes('clave de Árbitro')) {
+        setTgLoginError(reg.error);
+        return;
+      }
+      cleanRoom = buildTelegramRoomCode(cleanDm);
+      setRoomInput(cleanRoom);
+      setDmTgUsername(cleanDm);
+      setActiveSessionIsTg(true);
+      activeSessionIsTgRef.current = true;
+      onUpdateManualTelegramUsername?.(cleanDm);
+      setAsyncSyncStatus('Mesa asíncrona activa');
+    } else {
+      setActiveSessionIsTg(false);
+      activeSessionIsTgRef.current = false;
+    }
+
     if (hostRef.current) {
       hostRef.current.destroy();
       hostRef.current = null;
@@ -1392,7 +1703,8 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
     const host = new OSEP2PHost(cleanRoom, {
       onReady: () => {
         setLoggedIn(true);
-        addLog(`[P2P] Sala "${cleanRoom}" iniciada por ${dmName || 'Árbitro'}.`, 'sys-msg');
+        const label = isTgMode ? `Telegram @${normalizeTelegramUsername(dmTgUsername)} (asíncrono)` : `Sala "${cleanRoom}"`;
+        addLog(`[P2P] ${label} iniciada por ${dmName || 'Árbitro'}.`, 'sys-msg');
       },
       onStatusChange: (_status, detail) => {
         const count = Object.values(playersRef.current).filter((p) => p.isConnected).length;
@@ -1426,6 +1738,12 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
         }
       },
       onMessage: (peerId, env) => {
+        dmMessageHandlerRef.current?.(peerId, env);
+      },
+    });
+    hostRef.current = host;
+
+    dmMessageHandlerRef.current = (peerId: string, env: any) => {
         const p = env.payload || {};
         switch (env.type) {
           case 'PLAYER_REGISTER':
@@ -1435,13 +1753,48 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
             if (!snap || !comp) return;
             const incomingPregenId = getPregenIdFromCharacter(snap);
             const clientPersistentId = (p.clientPersistentId as string) || '';
+            const incomingTgUsername = normalizeTelegramUsername(p.telegramUsername);
+            const incomingTgUserId =
+              typeof p.telegramUserId === 'number' && Number.isSafeInteger(p.telegramUserId) && p.telegramUserId > 0
+                ? p.telegramUserId
+                : undefined;
+            const incomingTgFirstName =
+              typeof p.telegramFirstName === 'string' ? p.telegramFirstName.trim().slice(0, 60) : undefined;
+            const incomingTgPhotoUrl =
+              typeof p.telegramPhotoUrl === 'string' && p.telegramPhotoUrl.startsWith('https://')
+                ? p.telegramPhotoUrl
+                : undefined;
+            const incomingTgInitData = typeof p.telegramInitData === 'string' ? p.telegramInitData : '';
             const incomingName = typeof snap.name === 'string' ? snap.name.trim() : '';
             const isGenericName = !incomingName || incomingName.toLowerCase() === 'aventurero';
+
+            // Enforce Telegram invite-only allowlist if enabled by the DM
+            if (activeSessionIsTgRef.current && tgInviteOnlyRef.current && env.type === 'PLAYER_REGISTER') {
+              const allowed = incomingTgUsername && tgInvitedRef.current.includes(incomingTgUsername);
+              if (!allowed) {
+                hostRef.current?.sendTo(peerId, {
+                  type: 'TG_INVITE_REJECT',
+                  payload: {
+                    dmUsername: dmTgUsernameRef.current,
+                    playerUsername: incomingTgUsername,
+                    message: incomingTgUsername
+                      ? `Tu usuario @${incomingTgUsername} no está en la lista de invitados de @${dmTgUsernameRef.current}. Pide al Árbitro que te añada.`
+                      : `Esta mesa de @${dmTgUsernameRef.current} requiere un @usuario de Telegram invitado.`,
+                  },
+                });
+                addLog(
+                  `[TELEGRAM] Acceso denegado a ${incomingTgUsername ? `@${incomingTgUsername}` : 'usuario sin @alias'} (no está invitado).`,
+                  'alert-msg'
+                );
+                return;
+              }
+            }
 
             // Check if this is an existing player reconnecting on a fresh socket
             const existingEntry = Object.values(playersRef.current).find((pl) => {
               if (pl.peerId === peerId) return true;
               if (clientPersistentId && pl.clientPersistentId && pl.clientPersistentId === clientPersistentId) return true;
+              if (incomingTgUsername && pl.telegramUsername && pl.telegramUsername === incomingTgUsername) return true;
               // Allow name-based reattach only when the old record is offline or lacks a conflicting device id
               if (
                 !isGenericName &&
@@ -1554,8 +1907,35 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
               savedSnapshot: normalizedSnap,
               portraitUrl: normalizedSnap.portraitUrl || undefined,
               pregenId: incomingPregenId || undefined,
+              telegramUsername: incomingTgUsername || existingEntry?.telegramUsername || undefined,
+              telegramUserId: incomingTgUserId ?? existingEntry?.telegramUserId,
+              telegramVerified: existingEntry?.telegramVerified || false,
+              telegramFirstName: incomingTgFirstName || existingEntry?.telegramFirstName,
+              telegramPhotoUrl: incomingTgPhotoUrl || existingEntry?.telegramPhotoUrl,
             };
             setPlayers((prev) => ({ ...prev, [peerId]: nextPlayer }));
+
+            // Silently verify player's Telegram initData against backend if bot token is configured
+            if (incomingTgInitData && telegramConfig?.botConfigured) {
+              void verifyTelegramInitDataRemote(incomingTgInitData).then((ver) => {
+                if (!ver.verified || !ver.user) return;
+                setPlayers((prev) => {
+                  const cur = prev[peerId];
+                  if (!cur) return prev;
+                  return {
+                    ...prev,
+                    [peerId]: {
+                      ...cur,
+                      telegramUsername: ver.user!.username || cur.telegramUsername,
+                      telegramUserId: ver.user!.id,
+                      telegramVerified: true,
+                      telegramFirstName: ver.user!.firstName,
+                      telegramPhotoUrl: ver.user!.photoUrl || cur.telegramPhotoUrl,
+                    },
+                  };
+                });
+              });
+            }
 
             // Sync or spawn player combatant token using canonical acAsc!
             const useDeathsDoor = Boolean(houseRules2026Ref.current.deathsDoor);
@@ -2269,9 +2649,7 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
             break;
           }
         }
-      },
-    });
-    hostRef.current = host;
+    };
   };
 
   useEffect(() => {
@@ -8167,21 +8545,182 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
             CONSOLA DEL ÁRBITRO · {edition === '2026' ? 'OSE 2026' : 'OSE BASIC'}
           </div>
 
-          <p className="italic text-center mt-5 mb-10">Inicia una sala P2P para que los jugadores se conecten.</p>
+          <p className="italic text-center mt-5 mb-10">
+            {connectionMode === 'telegram'
+              ? 'Abre tu mesa usando tu @usuario de Telegram y conecta directamente a tus jugadores.'
+              : 'Inicia una sala P2P para que los jugadores se conecten.'}
+          </p>
+
+          {onChangeConnectionMode && (
+            <div className="edition-switch-track mb-10" style={{ width: '100%' }} role="radiogroup" aria-label="Modo de conexión">
+              <button
+                type="button"
+                role="radio"
+                aria-checked={connectionMode === 'room'}
+                className={`edition-switch-btn ${connectionMode === 'room' ? 'active' : ''}`}
+                style={{ padding: '6px' }}
+                onClick={() => {
+                  setTgLoginError(null);
+                  onChangeConnectionMode('room');
+                }}
+              >
+                <span className="edition-btn-title" style={{ fontSize: '0.8rem' }}>CÓDIGO DE SALA</span>
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={connectionMode === 'telegram'}
+                className={`edition-switch-btn ${connectionMode === 'telegram' ? 'active' : ''}`}
+                style={{ padding: '6px' }}
+                onClick={() => {
+                  setTgLoginError(null);
+                  onChangeConnectionMode('telegram');
+                }}
+              >
+                <span className="edition-btn-title" style={{ fontSize: '0.8rem', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                  <Send size={12} /> TELEGRAM (@)
+                </span>
+              </button>
+            </div>
+          )}
 
           <div className="flex-col gap-8" style={{ width: '100%' }}>
-            <div className="field-box">
-              <div className="field-label">SALA</div>
-              <div className="field-input">
-                <input
-                  type="text"
-                  id="room-id"
-                  value={roomInput}
-                  onChange={(e) => setRoomInput(e.target.value)}
-                  style={{ fontWeight: 'bold', textAlign: 'center' }}
-                />
+            {connectionMode === 'telegram' ? (
+              <>
+                <div className="field-box">
+                  <div className="field-label">TU @TG</div>
+                  <div className="field-input">
+                    <input
+                      type="text"
+                      id="dm-tg-username"
+                      placeholder="@tu_usuario_telegram"
+                      value={dmTgUsername ? `@${dmTgUsername}` : ''}
+                      readOnly={Boolean(telegramIdentity?.inTelegram && telegramIdentity?.verified && telegramIdentity?.username)}
+                      onChange={(e) => {
+                        setDmTgUsername(sanitizeTelegramUsernameInput(e.target.value));
+                        if (tgLoginError) setTgLoginError(null);
+                      }}
+                      style={{ fontWeight: 'bold', textAlign: 'center' }}
+                    />
+                  </div>
+                </div>
+                <div className="field-box">
+                  <div className="field-label">INVITAR @</div>
+                  <div className="field-input flex gap-4" style={{ alignItems: 'center' }}>
+                    <input
+                      type="text"
+                      placeholder="@jugador"
+                      value={tgLoginInviteInput}
+                      onChange={(e) => setTgLoginInviteInput(sanitizeTelegramUsernameInput(e.target.value))}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          const clean = normalizeTelegramUsername(tgLoginInviteInput);
+                          if (clean && !tgInvitedUsernames.includes(clean)) {
+                            setTgInvitedUsernames((prev) => [...prev, clean]);
+                            setTgLoginInviteInput('');
+                          }
+                        }
+                      }}
+                      style={{ fontWeight: 'bold', textAlign: 'center', flex: 1 }}
+                    />
+                    <button
+                      type="button"
+                      className="btn-action clickable"
+                      style={{ padding: '4px 8px', fontSize: '0.75rem' }}
+                      onClick={() => {
+                        const clean = normalizeTelegramUsername(tgLoginInviteInput);
+                        if (clean && !tgInvitedUsernames.includes(clean)) {
+                          setTgInvitedUsernames((prev) => [...prev, clean]);
+                          setTgLoginInviteInput('');
+                        }
+                      }}
+                    >
+                      +
+                    </button>
+                  </div>
+                </div>
+                {tgInvitedUsernames.length > 0 && (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px', justifyContent: 'center' }}>
+                    {tgInvitedUsernames.map((u) => (
+                      <span
+                        key={u}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '4px',
+                          border: '1px solid #000',
+                          background: '#f4f4f5',
+                          padding: '2px 6px',
+                          fontSize: '0.72rem',
+                          fontFamily: 'var(--font-heading)',
+                        }}
+                      >
+                        @{u}
+                        <button
+                          type="button"
+                          onClick={() => setTgInvitedUsernames((prev) => prev.filter((item) => item !== u))}
+                          style={{ border: 'none', background: 'transparent', cursor: 'pointer', fontWeight: 700, padding: 0, lineHeight: 1 }}
+                          aria-label={`Quitar @${u}`}
+                        >
+                          ×
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+                <label style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '6px', fontSize: '0.75rem', cursor: 'pointer' }}>
+                  <input type="checkbox" checked={tgInviteOnly} onChange={(e) => setTgInviteOnly(e.target.checked)} />
+                  Solo permitir entrada a los @usuarios invitados
+                </label>
+                {dmTgUsername && normalizeTelegramUsername(dmTgUsername) && (
+                  <div style={{ fontSize: '0.72rem', color: '#555', textAlign: 'center', fontStyle: 'italic' }}>
+                    Identificador P2P automático: <strong>{buildTelegramRoomCode(dmTgUsername)}</strong>
+                  </div>
+                )}
+                <div className="field-box">
+                  <div className="field-label">CLAVE DM</div>
+                  <div className="field-input">
+                    <input
+                      type="password"
+                      placeholder="Opcional (retomar mesa en otro móvil)"
+                      value={tgPasscode}
+                      onChange={(e) => {
+                        setTgPasscode(e.target.value);
+                        if (tgLoginError) setTgLoginError(null);
+                      }}
+                      style={{ textAlign: 'center' }}
+                    />
+                  </div>
+                </div>
+                {tgLoginError && (
+                  <div style={{ color: '#b71c1c', fontSize: '0.76rem', textAlign: 'center', fontWeight: 'bold' }}>
+                    {tgLoginError}
+                  </div>
+                )}
+                <button
+                  type="button"
+                  className="btn-action clickable"
+                  style={{ justifyContent: 'center', padding: '5px 8px', fontSize: '0.74rem' }}
+                  onClick={() => setShowTgInvitesModal(true)}
+                >
+                  Configurar como App de Telegram (@BotFather)
+                </button>
+              </>
+            ) : (
+              <div className="field-box">
+                <div className="field-label">SALA</div>
+                <div className="field-input">
+                  <input
+                    type="text"
+                    id="room-id"
+                    value={roomInput}
+                    onChange={(e) => setRoomInput(e.target.value)}
+                    style={{ fontWeight: 'bold', textAlign: 'center' }}
+                  />
+                </div>
               </div>
-            </div>
+            )}
             <div className="field-box">
               <div className="field-label">NOMBRE</div>
               <div className="field-input">
@@ -8200,7 +8739,7 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
               style={{ width: '100%', justifyContent: 'center', padding: '10px', fontSize: '1.1rem' }}
               onClick={startSession}
             >
-              INICIAR SESIÓN
+              {connectionMode === 'telegram' ? 'ABRIR MESA DE TELEGRAM' : 'INICIAR SESIÓN'}
             </button>
             <button
               type="button"
@@ -8212,6 +8751,15 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
             </button>
           </div>
         </div>
+        <TelegramSetupModal
+          open={showTgInvitesModal}
+          onClose={() => setShowTgInvitesModal(false)}
+          config={telegramConfig || { botConfigured: false, botUsername: null, appShortName: null, appUrl: null }}
+          identity={telegramIdentity || { inTelegram: false, verified: false, username: dmTgUsername, firstName: dmName, initData: '', isManualAlias: true }}
+          edition={edition}
+          mode="guide"
+          dmUsername={dmTgUsername}
+        />
       </div>
     );
   }
@@ -8339,9 +8887,14 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
 
         <div className="header-fields">
           <div className="field-box">
-            <div className="field-label">SALA</div>
+            <div className="field-label">{activeSessionIsTg ? 'TELEGRAM' : 'SALA'}</div>
             <div className="field-input">
-              <input type="text" value={roomInput} readOnly style={{ fontWeight: 'bold' }} />
+              <input
+                type="text"
+                value={activeSessionIsTg && dmTgUsername ? `@${dmTgUsername}` : roomInput}
+                readOnly
+                style={{ fontWeight: 'bold' }}
+              />
             </div>
           </div>
           <div className="field-box">
@@ -8443,16 +8996,87 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
                   if (!msg) return;
                   hostRef.current?.broadcast({ type: 'DM_BROADCAST', payload: { title: 'MENSAJE DEL ÁRBITRO', message: msg } });
                   addLog(`[ANUNCIO AL GRUPO] ${msg}`, 'sys-msg');
+                  if (activeSessionIsTgRef.current) {
+                    void publishAsyncNow({ author: dmName || 'Árbitro', kind: 'dm', text: msg });
+                    const cleanChat = normalizeTelegramChatId(tgChatIdRef.current);
+                    if (cleanChat && tgSessionTokenRef.current && dmTgUsernameRef.current) {
+                      void sendTelegramGroupNotification({
+                        dmUsername: dmTgUsernameRef.current,
+                        sessionToken: tgSessionTokenRef.current,
+                        initData: telegramIdentity?.initData,
+                        chatId: cleanChat,
+                        text: `[${dmName || 'Árbitro'}] ${msg}`,
+                      });
+                    }
+                  }
                 },
               })
             }
           >
             ENVIAR MENSAJE CONJUNTO AL GRUPO
           </button>
+          <button
+            type="button"
+            className="btn-rest"
+            style={{ background: activeSessionIsTg ? '#0369a1' : '#334155', padding: '10px 10px', fontSize: '0.78rem', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
+            onClick={() => setShowTgInvitesModal(true)}
+            title="Invitar jugadores por usuario de Telegram"
+          >
+            <Send size={13} /> @TG
+          </button>
           <button type="button" className="btn-rest" style={{ background: 'var(--surface-dark)', padding: '10px 12px', fontSize: '0.82rem' }} onClick={() => setShowSettingsModal(true)} title="Ajustes del Árbitro">
             Ajustes
           </button>
         </div>
+
+        {activeSessionIsTg && (
+          <div
+            style={{
+              border: '1.5px solid #0369a1',
+              background: '#f0f9ff',
+              padding: '7px 10px',
+              marginBottom: '10px',
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: '8px',
+              flexWrap: 'wrap',
+              fontSize: '0.74rem',
+            }}
+          >
+            <div>
+              <strong style={{ fontFamily: 'var(--font-heading)', color: '#0c4a6e' }}>
+                MESA ASÍNCRONA @{dmTgUsername}
+              </strong>
+              {asyncSyncStatus && <span style={{ color: '#334155', marginLeft: '6px' }}>· {asyncSyncStatus}</span>}
+              {asyncFeed.length > 0 && (
+                <div style={{ color: '#475569', fontSize: '0.69rem', marginTop: '2px' }}>
+                  Último: {asyncFeed[asyncFeed.length - 1].text}
+                </div>
+              )}
+            </div>
+            <div style={{ display: 'flex', gap: '5px' }}>
+              <button
+                type="button"
+                className="btn-action clickable"
+                style={{ padding: '4px 8px', fontSize: '0.7rem' }}
+                disabled={asyncSyncBusy}
+                onClick={() => void pullAsyncInboxNow(false)}
+              >
+                Revisar buzón
+              </button>
+              <button
+                type="button"
+                className="btn-rest clickable"
+                style={{ padding: '4px 8px', fontSize: '0.7rem' }}
+                disabled={asyncSyncBusy}
+                onClick={() => void publishAsyncNow()}
+              >
+                Publicar
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* ========================================== */}
         {/* PAGINA 1: EL GRUPO Y RELOJ DE EXPLORACION */}
@@ -8589,6 +9213,12 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
                       <span className="pc-chip-name" style={{ textDecoration: isDead ? 'line-through' : undefined }}>
                         {p.name}
                       </span>
+                      {p.telegramUsername && (
+                        <span style={{ fontSize: '0.66rem', color: '#7dd3fc', display: 'inline-flex', alignItems: 'center', gap: '3px', fontWeight: 700 }}>
+                          @{p.telegramUsername}
+                          {p.telegramVerified && <ShieldCheck size={10} />}
+                        </span>
+                      )}
                       <span style={{ fontSize: '0.68rem', color: '#ccc' }}>
                         CA {acVal} · {p.speedFeet}’ · {p.weightMo}mo
                         {playerHasActiveLight(p) && (
@@ -11473,6 +12103,16 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
                 <span>{selectedPlayerObj.speedFeet}’</span>
                 <span>{selectedPlayerObj.weightMo} mo</span>
               </div>
+              {selectedPlayerObj.telegramUsername && (
+                <div style={{ fontSize: '0.74rem', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '5px', background: '#e0f2fe', border: '1px solid #0369a1', color: '#0c4a6e', padding: '3px 8px', fontWeight: 700 }}>
+                  <Send size={12} /> Telegram: @{selectedPlayerObj.telegramUsername}
+                  {selectedPlayerObj.telegramVerified && (
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '2px', color: '#166534' }}>
+                      <ShieldCheck size={12} /> Verificado
+                    </span>
+                  )}
+                </div>
+              )}
 
               {(() => {
                 const plChar = buildCharacterFromConnectedPlayer(selectedPlayerObj, edition);
@@ -14860,6 +15500,36 @@ export const DMView: React.FC<DMViewProps> = ({ initialRoom, edition, devMode = 
         }}
       />
       <CustomDialogModal dialog={dialog} onClose={() => setDialog(null)} />
+      <TelegramSetupModal
+        open={showTgInvitesModal}
+        onClose={() => setShowTgInvitesModal(false)}
+        config={telegramConfig || { botConfigured: false, botUsername: null, appShortName: null, appUrl: null }}
+        identity={telegramIdentity || { inTelegram: false, verified: false, username: dmTgUsername, firstName: dmName, initData: '', isManualAlias: true }}
+        edition={edition}
+        mode="dm_invites"
+        dmUsername={dmTgUsername}
+        invitedUsernames={tgInvitedUsernames}
+        inviteOnly={tgInviteOnly}
+        connectedUsernames={onlinePlayers.map((p) => p.telegramUsername || '').filter(Boolean)}
+        chatId={tgChatId}
+        onChangeChatId={(next) => setTgChatId(next)}
+        onSendTestNotify={async () => {
+          const cleanChat = normalizeTelegramChatId(tgChatIdRef.current);
+          if (!cleanChat || !dmTgUsernameRef.current || !tgSessionTokenRef.current) {
+            return { ok: false, error: 'Guarda primero un ID de grupo válido con la mesa abierta.' };
+          }
+          return sendTelegramGroupNotification({
+            dmUsername: dmTgUsernameRef.current,
+            sessionToken: tgSessionTokenRef.current,
+            initData: telegramIdentity?.initData,
+            chatId: cleanChat,
+            text: `Mesa de @${dmTgUsernameRef.current} vinculada correctamente con Old-School Essentials.`,
+          });
+        }}
+        onAddInvite={(u) => setTgInvitedUsernames((prev) => (prev.includes(u) ? prev : [...prev, u]))}
+        onRemoveInvite={(u) => setTgInvitedUsernames((prev) => prev.filter((item) => item !== u))}
+        onToggleInviteOnly={(next) => setTgInviteOnly(next)}
+      />
     </>
   );
 };

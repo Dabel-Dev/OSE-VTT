@@ -3,10 +3,25 @@ import { PlayerView } from './components/player/PlayerView';
 import { DMView } from './components/dm/DMView';
 import { createDefaultCharacter, OSE } from './data/oseRules';
 import { getPregenGroups, hydratePregenCharacter, type PregenCharacterEntry } from './data/pregents';
-import type { CharacterState, RuleEdition } from './types/ose';
+import type { CharacterState, ConnectionMode, RuleEdition } from './types/ose';
 import { useThemePrefs } from './utils/themePrefs';
+import {
+  buildTelegramRoomCode,
+  fetchTelegramConfig,
+  initTelegramWebApp,
+  normalizeTelegramUsername,
+  parseTelegramStartParam,
+  readInitialTelegramIdentity,
+  sanitizeTelegramUsernameInput,
+  verifyTelegramInitDataRemote,
+  type TelegramConfig,
+  type TelegramIdentity,
+} from './services/telegram';
 
 type AppRole = 'hub' | 'player_mode' | 'player_pregens' | 'player' | 'dm';
+
+const TELEGRAM_MODE_STORAGE_KEY = 'ose_connection_mode_v1';
+const TELEGRAM_MANUAL_USER_KEY = 'ose_tg_manual_username_v1';
 
 const PLAYER_STORAGE_KEY = 'ose_player_char_v2';
 const PLAYER_STORAGE_KEY_2026 = 'ose_player_char_2026_v1';
@@ -64,11 +79,128 @@ export default function App() {
     }
   };
 
+  const initialStartTarget = useMemo(() => {
+    const bootId = readInitialTelegramIdentity();
+    return parseTelegramStartParam(bootId.startParam);
+  }, []);
+
+  const [telegramIdentity, setTelegramIdentity] = useState<TelegramIdentity>(() => {
+    const boot = readInitialTelegramIdentity();
+    if (boot.inTelegram) return boot;
+    if (typeof window !== 'undefined') {
+      const savedAlias = normalizeTelegramUsername(localStorage.getItem(TELEGRAM_MANUAL_USER_KEY));
+      if (savedAlias) {
+        return { ...boot, username: savedAlias };
+      }
+    }
+    return boot;
+  });
+
+  const [telegramConfig, setTelegramConfig] = useState<TelegramConfig>({
+    botConfigured: false,
+    botUsername: null,
+    appShortName: null,
+    appUrl: null,
+  });
+
+  const [connectionMode, setConnectionMode] = useState<ConnectionMode>(() => {
+    if (typeof window === 'undefined') return 'room';
+    const boot = readInitialTelegramIdentity();
+    const target = parseTelegramStartParam(boot.startParam);
+    if (boot.inTelegram || target.isTelegramMode) return 'telegram';
+    return localStorage.getItem(TELEGRAM_MODE_STORAGE_KEY) === 'telegram' ? 'telegram' : 'room';
+  });
+
+  const [pendingTelegramDm, setPendingTelegramDm] = useState<string>(() => initialStartTarget.dmUsername || '');
+
   const [initialRoom] = useState<string>(() => {
     if (typeof window === 'undefined') return 'MESA-OSE-01';
     const params = new URLSearchParams(window.location.search);
+    if (initialStartTarget.dmUsername) {
+      return buildTelegramRoomCode(initialStartTarget.dmUsername);
+    }
     return params.get('room') || 'MESA-OSE-01';
   });
+
+  const handleSetConnectionMode = (nextMode: ConnectionMode) => {
+    setConnectionMode(nextMode);
+    if (typeof window !== 'undefined') {
+      localStorage.setItem(TELEGRAM_MODE_STORAGE_KEY, nextMode);
+      const url = new URL(window.location.href);
+      if (nextMode === 'telegram') {
+        url.searchParams.set('mode', 'telegram');
+      } else {
+        url.searchParams.delete('mode');
+      }
+      window.history.replaceState({}, '', url.toString());
+    }
+  };
+
+  const handleUpdateManualTelegramUsername = (raw: string) => {
+    const cleaned = sanitizeTelegramUsernameInput(raw);
+    setTelegramIdentity((prev) => {
+      if (prev.inTelegram && prev.verified && prev.username) return prev;
+      return { ...prev, username: cleaned, isManualAlias: true };
+    });
+    if (typeof window !== 'undefined') {
+      try {
+        localStorage.setItem(TELEGRAM_MANUAL_USER_KEY, cleaned);
+      } catch {
+        // ignore storage errors
+      }
+    }
+  };
+
+  useEffect(() => {
+    const tg = initTelegramWebApp();
+    let cancelled = false;
+
+    fetchTelegramConfig().then((cfg) => {
+      if (!cancelled) setTelegramConfig(cfg);
+    });
+
+    const boot = readInitialTelegramIdentity();
+    if (boot.inTelegram && boot.initData) {
+      verifyTelegramInitDataRemote(boot.initData).then((res) => {
+        if (cancelled) return;
+        if (res.verified && res.user) {
+          setTelegramIdentity({
+            inTelegram: true,
+            verified: true,
+            id: res.user.id,
+            username: res.user.username || boot.username,
+            firstName: res.user.firstName,
+            lastName: res.user.lastName,
+            photoUrl: res.user.photoUrl,
+            initData: boot.initData,
+            startParam: res.startParam || boot.startParam,
+            isManualAlias: false,
+          });
+          const parsed = parseTelegramStartParam(res.startParam || boot.startParam);
+          if (parsed.dmUsername) {
+            setPendingTelegramDm(parsed.dmUsername);
+            setConnectionMode('telegram');
+          }
+          if (parsed.edition) {
+            setEdition(parsed.edition);
+          }
+        }
+      });
+    }
+
+    if (initialStartTarget.edition) {
+      setEdition(initialStartTarget.edition);
+    }
+    if (initialStartTarget.dmUsername && initialStartTarget.role === 'player' && !pendingReconnectRoom) {
+      setPendingReconnectRoom(buildTelegramRoomCode(initialStartTarget.dmUsername));
+    }
+
+    return () => {
+      cancelled = true;
+      void tg;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const handleSetEdition = (nextEd: RuleEdition) => {
     setEdition(nextEd);
@@ -196,6 +328,34 @@ export default function App() {
     selectRole('player');
   };
 
+  useEffect(() => {
+    const backBtn = typeof window !== 'undefined' ? window.Telegram?.WebApp?.BackButton : undefined;
+    if (!backBtn || !telegramIdentity.inTelegram) return;
+    if (role === 'player_mode' || role === 'player_pregens') {
+      const handler = () => selectRole(role === 'player_pregens' ? 'player_mode' : 'hub');
+      try {
+        backBtn.show();
+        backBtn.onClick(handler);
+      } catch {
+        // ignore
+      }
+      return () => {
+        try {
+          backBtn.offClick(handler);
+          backBtn.hide();
+        } catch {
+          // ignore
+        }
+      };
+    }
+    try {
+      backBtn.hide();
+    } catch {
+      // ignore
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [role, telegramIdentity.inTelegram]);
+
   if (role === 'player') {
     return (
       <PlayerView
@@ -203,6 +363,12 @@ export default function App() {
         initialRoom={initialRoom}
         edition={edition}
         devMode={devMode}
+        connectionMode={connectionMode}
+        onChangeConnectionMode={handleSetConnectionMode}
+        telegramIdentity={telegramIdentity}
+        telegramConfig={telegramConfig}
+        initialTelegramDm={pendingTelegramDm}
+        onUpdateManualTelegramUsername={handleUpdateManualTelegramUsername}
         autoConnectRoom={pendingReconnectRoom}
         onAutoConnectConsumed={() => setPendingReconnectRoom(null)}
         onToggleDevMode={toggleDevMode}
@@ -235,6 +401,11 @@ export default function App() {
         initialRoom={initialRoom}
         edition={edition}
         devMode={devMode}
+        connectionMode={connectionMode}
+        onChangeConnectionMode={handleSetConnectionMode}
+        telegramIdentity={telegramIdentity}
+        telegramConfig={telegramConfig}
+        onUpdateManualTelegramUsername={handleUpdateManualTelegramUsername}
         onToggleDevMode={toggleDevMode}
         onChangeEdition={handleSetEdition}
         onExitToHub={() => selectRole('hub')}

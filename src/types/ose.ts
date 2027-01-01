@@ -471,6 +471,8 @@ export interface GroundItem {
   reachablePeerIds: string[];
 }
 
+export type ConnectionMode = 'room' | 'telegram';
+
 export interface ConnectedPlayer {
   peerId: string;
   name: string;
@@ -507,6 +509,11 @@ export interface ConnectedPlayer {
   portraitUrl?: string;
   pregenId?: string;
   clientPersistentId?: string;
+  telegramUsername?: string;
+  telegramUserId?: number;
+  telegramVerified?: boolean;
+  telegramFirstName?: string;
+  telegramPhotoUrl?: string;
 }
 
 export interface MasterClock {
