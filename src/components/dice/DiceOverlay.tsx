@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import type { Combatant, DiceDuelClash, DiceDuelParticipant, DiceDuelWeaponKind, DiceNarrative, DieRender } from '../../types/ose';
 import { resolveMonsterPortraitUrl } from '../../utils/tokenPortraits';
+import { DiceCanvas3D } from './DiceCanvas3D';
 
 interface DiceOverlayProps {
   narrative: DiceNarrative | null;
@@ -583,20 +584,78 @@ const DuelClashStage: React.FC<{ clash: DiceDuelClash; combatants?: Combatant[];
   );
 };
 
+export type DiceAnimStyle = '3d' | 'classic';
+export const DICE_ANIM_STORAGE_KEY = 'ose_dice_anim_style';
+const DICE_ANIM_EVENT = 'ose-dice-anim-style-change';
+
+function readSavedDiceAnimStyle(): DiceAnimStyle {
+  try {
+    return localStorage.getItem(DICE_ANIM_STORAGE_KEY) === 'classic' ? 'classic' : '3d';
+  } catch {
+    return '3d';
+  }
+}
+
 function PolyhedralDie({
   die,
   totalCount,
   settled = false,
+  animStyle = '3d',
+  rollId,
 }: {
   die: DieRender;
   totalCount: number;
   settled?: boolean;
+  animStyle?: DiceAnimStyle;
+  rollId?: string;
 }) {
   const faces = die.faces;
   const result = die.result;
   const sizeClass = totalCount > 6 ? 'dice-tiny' : totalCount > 3 ? 'dice-small' : '';
   const dieFill = die.tone === 'ally' ? '#14532d' : die.tone === 'enemy' ? '#7f1d1d' : '#222';
   const dieStroke = die.tone === 'ally' ? '#86efac' : die.tone === 'enemy' ? '#fca5a5' : '#fff';
+
+  if (animStyle === '3d') {
+    const boxSize = settled ? 108 : totalCount > 6 ? 72 : totalCount > 3 ? 98 : 132;
+    const canvasNode = (
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          flexShrink: 0,
+          marginTop: settled ? '-12px' : totalCount > 6 ? '-4px' : '-10px',
+          filter: 'drop-shadow(0 4px 10px rgba(0, 0, 0, 0.38))',
+        }}
+      >
+        <DiceCanvas3D die={die} size={boxSize} settled={settled} rollId={rollId} />
+      </div>
+    );
+
+    if (!die.label) return canvasNode;
+
+    const badgeBg = die.tone === 'ally' ? '#15803d' : die.tone === 'enemy' ? '#b91c1c' : '#222';
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px' }}>
+        {canvasNode}
+        <span
+          style={{
+            fontFamily: 'var(--font-heading)',
+            fontSize: '0.78rem',
+            fontWeight: 'bold',
+            letterSpacing: '0.06em',
+            textTransform: 'uppercase',
+            color: '#fff',
+            background: badgeBg,
+            border: `1.5px solid ${dieStroke}`,
+            padding: '1px 7px',
+          }}
+        >
+          {die.label}
+        </span>
+      </div>
+    );
+  }
 
   let fz = '42';
   let tY = '65';
@@ -919,6 +978,28 @@ function extractBigTotal(narrative: DiceNarrative): string | null {
 
 export const DiceOverlay: React.FC<DiceOverlayProps> = ({ narrative, combatants, onClose, devRevealAction }) => {
   const [showPanel, setShowPanel] = useState(false);
+  const [animStyle, setAnimStyle] = useState<DiceAnimStyle>(() => readSavedDiceAnimStyle());
+
+  useEffect(() => {
+    const sync = () => setAnimStyle(readSavedDiceAnimStyle());
+    window.addEventListener(DICE_ANIM_EVENT, sync);
+    window.addEventListener('storage', sync);
+    return () => {
+      window.removeEventListener(DICE_ANIM_EVENT, sync);
+      window.removeEventListener('storage', sync);
+    };
+  }, []);
+
+  const toggleAnimStyle = () => {
+    const next: DiceAnimStyle = animStyle === '3d' ? 'classic' : '3d';
+    setAnimStyle(next);
+    try {
+      localStorage.setItem(DICE_ANIM_STORAGE_KEY, next);
+    } catch {
+      // ignore
+    }
+    window.dispatchEvent(new Event(DICE_ANIM_EVENT));
+  };
 
   useEffect(() => {
     if (!narrative) {
@@ -926,7 +1007,8 @@ export const DiceOverlay: React.FC<DiceOverlayProps> = ({ narrative, combatants,
       return;
     }
     setShowPanel(false);
-    const t = window.setTimeout(() => setShowPanel(true), narrative.dice.length > 0 ? 750 : 120);
+    const delayMs = narrative.dice.length > 0 ? (animStyle === '3d' ? 1340 : 760) : 120;
+    const t = window.setTimeout(() => setShowPanel(true), delayMs);
     return () => clearTimeout(t);
   }, [narrative?.id]);
 
@@ -958,114 +1040,135 @@ export const DiceOverlay: React.FC<DiceOverlayProps> = ({ narrative, combatants,
   const finalColor = hasFallInFinal ? '#ffffff' : accentColor;
 
   const isVersus = Boolean(narrative.versusRolls);
+  const revealStyle: React.CSSProperties = {
+    opacity: showPanel ? 1 : 0,
+    visibility: showPanel ? 'visible' : 'hidden',
+    pointerEvents: showPanel ? 'auto' : 'none',
+    transform: showPanel ? 'translateY(0)' : 'translateY(6px)',
+    transition: 'opacity 200ms ease-out, transform 200ms ease-out',
+  };
 
   return (
     <div id="dice-result-overlay" className={isVersus ? 'dice-overlay--transparent' : undefined}>
-      {(!showPanel || !isVersus) && (
+      {!isVersus && (
         <div id="dice-animation-container">
           {narrative.dice.map((d, idx) => (
-            <PolyhedralDie key={`${narrative.id}-${idx}`} die={d} totalCount={narrative.dice.length} />
+            <PolyhedralDie
+              key={`${narrative.id}-${idx}-${animStyle}`}
+              die={d}
+              totalCount={narrative.dice.length}
+              animStyle={animStyle}
+              rollId={narrative.id}
+            />
           ))}
         </div>
       )}
 
-      {showPanel && (
-        <div
-          className={`dice-result-panel${isVersus ? ' dice-result-panel--transparent' : ''}${duelOutcome ? ` dice-panel--${duelOutcome}` : ''}`}
-          id="dice-result-panel"
+      <div
+        className={`dice-result-panel${isVersus ? ' dice-result-panel--transparent' : ''}${showPanel && duelOutcome ? ` dice-panel--${duelOutcome}` : ''}`}
+        id="dice-result-panel"
+        style={{
+          width: isVersus ? 'min(86vw, 350px)' : 'min(92vw, 440px)',
+          maxWidth: isVersus ? '350px' : '440px',
+          padding: isVersus ? '8px' : '12px',
+          ...(isVersus ? {} : revealStyle),
+        }}
+      >
+        <h3
           style={{
-            width: isVersus ? 'min(86vw, 350px)' : 'min(92vw, 440px)',
-            maxWidth: isVersus ? '350px' : '440px',
-            padding: isVersus ? '8px' : '12px',
+            borderBottom: isVersus ? '2px solid rgba(255, 255, 255, 0.45)' : '2px solid black',
+            color: isVersus ? '#ffffff' : undefined,
+            textShadow: isVersus ? '0 2px 8px rgba(0, 0, 0, 0.92)' : undefined,
+            marginBottom: '4px',
+            paddingBottom: '4px',
+            fontSize: '1.16rem',
+            ...(isVersus ? revealStyle : {}),
           }}
+          id="result-title"
         >
-          <h3
-            style={{
-              borderBottom: isVersus ? '2px solid rgba(255, 255, 255, 0.45)' : '2px solid black',
-              color: isVersus ? '#ffffff' : undefined,
-              textShadow: isVersus ? '0 2px 8px rgba(0, 0, 0, 0.92)' : undefined,
-              marginBottom: '4px',
-              paddingBottom: '4px',
-              fontSize: '1.16rem',
-            }}
-            id="result-title"
-          >
-            {narrative.title}
-          </h3>
+          {narrative.title}
+        </h3>
 
-          {duelClash && (
+        {duelClash && (
+          showPanel ? (
             <DuelClashStage
               key={narrative.id}
               clash={duelClash}
               combatants={combatants}
               breakdown={narrative.breakdown}
             />
-          )}
-
-          {narrative.versusRolls ? (
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: '12px',
-                margin: '10px auto 12px',
-                padding: '6px 4px',
-              }}
-            >
-              {(
-                [
-                  {
-                    faces: narrative.dice[0]?.faces || 6,
-                    result: narrative.versusRolls.leftValue,
-                    label: narrative.versusRolls.leftLabel,
-                    tone: narrative.versusRolls.leftTone || narrative.dice[0]?.tone || 'ally',
-                  },
-                  null,
-                  {
-                    faces: narrative.dice[1]?.faces || 6,
-                    result: narrative.versusRolls.rightValue,
-                    label: narrative.versusRolls.rightLabel,
-                    tone: narrative.versusRolls.rightTone || narrative.dice[1]?.tone || 'enemy',
-                  },
-                ] as const
-              ).map((side, idx) =>
-                !side ? (
-                  <div
-                    key={idx}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      fontFamily: 'var(--font-heading)',
-                      fontWeight: 'bold',
-                      fontSize: '1.05rem',
-                      color: '#f3f4f6',
-                      textShadow: '0 2px 6px rgba(0, 0, 0, 0.92)',
-                      letterSpacing: '0.05em',
-                      paddingBottom: '18px',
-                    }}
-                  >
-                    VS
-                  </div>
-                ) : (
-                  <div key={idx} style={{ display: 'flex', justifyContent: 'center', filter: 'drop-shadow(0 4px 10px rgba(0, 0, 0, 0.65))' }}>
-                    <PolyhedralDie
-                      die={{
-                        faces: side.faces,
-                        result: typeof side.result === 'number' ? side.result : parseInt(String(side.result), 10) || 0,
-                        label: side.label,
-                        tone: side.tone,
-                      }}
-                      totalCount={2}
-                      settled
-                    />
-                  </div>
-                )
-              )}
-            </div>
           ) : (
-            bigTotal !== null && (
+            <div style={{ height: '148px' }} aria-hidden="true" />
+          )
+        )}
+
+        {narrative.versusRolls ? (
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: '12px',
+              margin: '10px auto 12px',
+              padding: '6px 4px',
+            }}
+          >
+            {(
+              [
+                {
+                  faces: narrative.dice[0]?.faces || 6,
+                  result: narrative.versusRolls.leftValue,
+                  label: narrative.versusRolls.leftLabel,
+                  tone: narrative.versusRolls.leftTone || narrative.dice[0]?.tone || 'ally',
+                },
+                null,
+                {
+                  faces: narrative.dice[1]?.faces || 6,
+                  result: narrative.versusRolls.rightValue,
+                  label: narrative.versusRolls.rightLabel,
+                  tone: narrative.versusRolls.rightTone || narrative.dice[1]?.tone || 'enemy',
+                },
+              ] as const
+            ).map((side, idx) =>
+              !side ? (
+                <div
+                  key={idx}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    fontFamily: 'var(--font-heading)',
+                    fontWeight: 'bold',
+                    fontSize: '1.05rem',
+                    color: '#f3f4f6',
+                    textShadow: '0 2px 6px rgba(0, 0, 0, 0.92)',
+                    letterSpacing: '0.05em',
+                    paddingBottom: '18px',
+                    ...revealStyle,
+                  }}
+                >
+                  VS
+                </div>
+              ) : (
+                <div key={idx} style={{ display: 'flex', justifyContent: 'center', filter: 'drop-shadow(0 4px 10px rgba(0, 0, 0, 0.65))' }}>
+                  <PolyhedralDie
+                    key={`${narrative.id}-vs-${idx}-${animStyle}`}
+                    die={{
+                      faces: side.faces,
+                      result: typeof side.result === 'number' ? side.result : parseInt(String(side.result), 10) || 0,
+                      label: side.label,
+                      tone: side.tone,
+                    }}
+                    totalCount={2}
+                    animStyle={animStyle}
+                    rollId={narrative.id}
+                  />
+                </div>
+              )
+            )}
+          </div>
+        ) : (
+          bigTotal !== null && (
               <div
                 style={{
                   display: 'flex',
@@ -1109,6 +1212,7 @@ export const DiceOverlay: React.FC<DiceOverlayProps> = ({ narrative, combatants,
                 padding: hasFallInFinal ? '8px 10px' : '6px 8px',
                 background: hasFallInFinal ? '#7f1d1d' : accentBg,
                 border: hasFallInFinal ? '2px solid #450a0a' : `2px solid ${accentColor}`,
+                ...(isVersus ? revealStyle : {}),
               }}
             >
               {narrative.finalResult}
@@ -1127,6 +1231,7 @@ export const DiceOverlay: React.FC<DiceOverlayProps> = ({ narrative, combatants,
                 background: '#111827',
                 color: '#00ff88',
                 border: '1.5px solid #00ff88',
+                ...(isVersus ? revealStyle : {}),
               }}
               onClick={devRevealAction.onReveal}
             >
@@ -1142,14 +1247,35 @@ export const DiceOverlay: React.FC<DiceOverlayProps> = ({ narrative, combatants,
               fontSize: '1.05rem',
               padding: '8px',
               width: '100%',
-              ...(isVersus ? { border: '1.5px solid rgba(255, 255, 255, 0.45)' } : {}),
+              ...(isVersus ? { border: '1.5px solid rgba(255, 255, 255, 0.45)', ...revealStyle } : {}),
             }}
             onClick={onClose}
           >
             ACEPTAR
           </button>
+          {narrative.dice.length > 0 && (
+            <button
+              type="button"
+              onClick={toggleAnimStyle}
+              style={{
+                marginTop: '4px',
+                background: isVersus ? 'rgba(0, 0, 0, 0.45)' : 'transparent',
+                color: isVersus ? '#e2e8f0' : '#475569',
+                border: isVersus ? '1px solid rgba(255, 255, 255, 0.35)' : '1px solid #cbd5e1',
+                fontSize: '0.68rem',
+                fontFamily: 'var(--font-heading)',
+                letterSpacing: '0.04em',
+                padding: '3px 8px',
+                cursor: 'pointer',
+                width: '100%',
+                textTransform: 'uppercase',
+                ...(isVersus ? revealStyle : {}),
+              }}
+            >
+              {animStyle === '3d' ? 'Dados: Estilo 3D · Volver a clásicos' : 'Dados: Clásicos · Probar estilo 3D'}
+            </button>
+          )}
         </div>
-      )}
     </div>
   );
 };
